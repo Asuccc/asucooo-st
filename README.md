@@ -142,19 +142,6 @@ bash ~/st.sh memory default  # 恢复默认（由 Node.js 自动分配）
 bash ~/st.sh memory status   # 查看当前内存限制
 ```
 
-## 🌐 国内免代理网络加速
-
-脚本默认开启**自动探测模式**：安装、更新、切换版本时，如果检测到无法直连 GitHub，会自动切换至国内加速镜像（`gh-proxy.com` / `ghfast.top` / `hk.gh-proxy.org`），并在安装时自动切换 Termux 清华/中科大源与 npmmirror，全程无需代理。
-
-如需手动指定镜像、填写自建加速地址，或已开代理想强制直连，可在首页选择「**8) 网络加速设置**」，或使用命令：
-
-```bash
-bash ~/st.sh mirror                        # 交互式设置
-bash ~/st.sh mirror auto                   # 自动探测模式（默认）
-bash ~/st.sh mirror https://gh-proxy.com/  # 指定加速前缀
-bash ~/st.sh mirror direct                 # 关闭加速（强制直连）
-bash ~/st.sh mirror status                 # 查看当前模式
-```
 
 ## 🔌 配置模型后端
 
