@@ -3,21 +3,20 @@
 #  Termux 一键安装 / 管理 SillyTavern
 #
 #  用法:
-#    bash st.sh              # 交互式管理菜单（默认）
+#    bash st.sh              # 交互式管理菜单（未安装时自动一键安装）
 #    bash st.sh install      # 一键安装
 #    bash st.sh start        # 启动 SillyTavern
 #    bash st.sh update       # 更新到最新版
 #    bash st.sh uninstall    # 卸载（删除全部数据）
 #    bash st.sh status       # 查看状态信息
 #    bash st.sh autostart    # 设置打开 Termux 自启动
+#    bash st.sh switch       # 切换 SillyTavern 版本
 #
-#  仓库: https://github.com/<你的GitHub用户名>/asucooo-st
+#  仓库: https://github.com/Asuccc/asucooo-st
 # ============================================================
 
-# ================== 发布前请修改 ==================
-GITHUB_USER="Asuccc"   # 改成你的 GitHub 用户名
+GITHUB_USER="Asuccc"
 REPO_NAME="asucooo-st"
-# =================================================
 
 # ---------- 常量 ----------
 ST_DIR="$HOME/SillyTavern"                          # SillyTavern 安装目录
@@ -39,17 +38,14 @@ error() { echo -e "${RED}[错误]${NC} $*"; }
 # ---------- 环境检测 ----------
 # 通过管道执行（curl xxx | bash）时 stdin 不是终端，交互提示会失效，
 # 此时自动进入非交互模式，全部使用默认选项。
+NONINTERACTIVE=0
 if [ ! -t 0 ]; then
   NONINTERACTIVE=1
-  warn "检测到通过管道执行（curl | bash），将使用默认选项自动安装。"
-  warn "如需交互式安装，推荐先下载再运行:"
-  warn "  curl -fsSL ${BASE_URL}/st.sh -o ~/st.sh && bash ~/st.sh"
-  echo
 fi
 
 # 确认函数：非交互模式下默认回答 No
 confirm() {
-  if [ "${NONINTERACTIVE:-0}" = "1" ]; then
+  if [ "$NONINTERACTIVE" = "1" ]; then
     return 1
   fi
   local ans
@@ -62,7 +58,7 @@ confirm() {
 
 # 等待按回车返回首页（非交互/管道模式下自动跳过，避免卡住）
 press_enter() {
-  if [ "${NONINTERACTIVE:-0}" = "1" ] || [ ! -t 0 ]; then
+  if [ "$NONINTERACTIVE" = "1" ] || [ ! -t 0 ]; then
     return
   fi
   echo
@@ -71,6 +67,20 @@ press_enter() {
 
 is_installed() {
   [ -d "$ST_DIR" ] && [ -f "$ST_DIR/server.js" ]
+}
+
+# 读取 ~/SillyTavern/config.yaml 中的顶层 port 配置，读取失败则回退到默认端口 8000
+get_st_port() {
+  local cfg="$ST_DIR/config.yaml" line
+  if [ -f "$cfg" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      if [[ "$line" =~ ^port:[[:space:]]*([0-9]+) ]]; then
+        echo "${BASH_REMATCH[1]}"
+        return
+      fi
+    done < "$cfg"
+  fi
+  echo "$PORT"
 }
 
 check_env() {
@@ -86,32 +96,67 @@ check_env() {
   fi
 }
 
+# 原子替换 ~/st.sh：校验非空与 bash 语法无误后再替换，避免原地覆写正在运行的脚本
+install_st_script_from() {
+  local src="$1"
+  local staging="$HOME/.st.sh.staging"
+  [ -s "$src" ] || return 1
+  cp "$src" "$staging" || return 1
+  if ! bash -n "$staging" >/dev/null 2>&1; then
+    rm -f "$staging"
+    return 1
+  fi
+  chmod +x "$staging" && mv -f "$staging" "$HOME/st.sh"
+}
+
 # 同步管理脚本本体到 ~/st.sh
 # 优先走 github.com 的 git（安装 SillyTavern 用的就是它，一般可达）；
-# raw.githubusercontent.com 在国内常被墙，curl 仅作兜底。
+# raw.githubusercontent.com 在国内常被墙，curl（raw -> jsDelivr）作兜底。
 sync_st_script() {
   local tmp="$HOME/.st-tools-sync"
+  local dl_tmp="$HOME/.st.sh.download"
+  local git_ok=0
+
   if command -v git >/dev/null 2>&1; then
     if [ -d "$tmp/.git" ]; then
-      (cd "$tmp" && git fetch --depth 1 origin >/dev/null 2>&1 && git reset --hard origin/main >/dev/null 2>&1)
+      if (cd "$tmp" && git fetch --depth 1 origin main >/dev/null 2>&1 && git reset --hard FETCH_HEAD >/dev/null 2>&1); then
+        git_ok=1
+      fi
     else
       rm -rf "$tmp"
-      git clone --depth 1 "$TOOLS_REPO" "$tmp" >/dev/null 2>&1
+      if git clone --depth 1 "$TOOLS_REPO" "$tmp" >/dev/null 2>&1; then
+        git_ok=1
+      fi
     fi
-    if [ -f "$tmp/st.sh" ]; then
-      cp "$tmp/st.sh" "$HOME/st.sh" && chmod +x "$HOME/st.sh"
+    if [ "$git_ok" = "1" ] && install_st_script_from "$tmp/st.sh"; then
       return 0
     fi
   fi
+
   # 兜底：curl 下载（raw 失败则尝试 jsDelivr CDN）
-  if ! curl -fsSL "$BASE_URL/st.sh" -o "$HOME/st.sh" 2>/dev/null; then
-    curl -fsSL "https://cdn.jsdelivr.net/gh/${GITHUB_USER}/${REPO_NAME}@main/st.sh" -o "$HOME/st.sh" 2>/dev/null
+  rm -f "$dl_tmp"
+  if curl -fsSL "$BASE_URL/st.sh" -o "$dl_tmp" 2>/dev/null && install_st_script_from "$dl_tmp"; then
+    rm -f "$dl_tmp"
+    return 0
   fi
-  chmod +x "$HOME/st.sh"
+  rm -f "$dl_tmp"
+  if curl -fsSL "https://cdn.jsdelivr.net/gh/${GITHUB_USER}/${REPO_NAME}@main/st.sh" -o "$dl_tmp" 2>/dev/null && install_st_script_from "$dl_tmp"; then
+    rm -f "$dl_tmp"
+    return 0
+  fi
+  rm -f "$dl_tmp"
+  return 1
 }
 
 # ---------- 一键安装 ----------
 cmd_install() {
+  if [ "$NONINTERACTIVE" = "1" ]; then
+    warn "检测到通过管道执行（curl | bash），将使用默认选项自动安装。"
+    warn "如需交互式安装，推荐先下载再运行:"
+    warn "  curl -fsSL ${BASE_URL}/st.sh -o ~/st.sh && bash ~/st.sh"
+    echo
+  fi
+
   echo "=============================================="
   echo "      Termux 一键安装 SillyTavern"
   echo "=============================================="
@@ -129,18 +174,20 @@ cmd_install() {
   info "安装依赖 (nodejs-lts, git)..."
   pkg install -y nodejs-lts git || { error "依赖安装失败。"; exit 1; }
 
-  # Node.js 版本检查（SillyTavern 需要 18 及以上）
-  NODE_VER=$(node --version 2>/dev/null | sed 's/v//')
-  if [ -z "$NODE_VER" ]; then
+  # Node.js 版本检查（SillyTavern 需要 20 及以上）
+  local node_ver node_major port
+  node_ver=$(node --version 2>/dev/null | sed 's/^v//')
+  if [ -z "$node_ver" ]; then
     error "Node.js 安装失败。"
     exit 1
   fi
-  NODE_MAJOR=${NODE_VER%%.*}
-  if [ "${NODE_MAJOR:-0}" -lt 18 ]; then
-    error "Node.js 版本过低 (v${NODE_VER})，SillyTavern 需要 Node.js 18 及以上。"
+  node_major=${node_ver%%.*}
+  if [ "${node_major:-0}" -lt 20 ]; then
+    error "Node.js 版本过低 (v${node_ver})，SillyTavern 需要 Node.js 20 及以上。"
+    warn "请先执行 pkg upgrade -y 升级系统包后重试。"
     exit 1
   fi
-  info "Node.js 版本: v${NODE_VER} ✓"
+  info "Node.js 版本: v${node_ver} ✓"
 
   if confirm "npm 官方源下载慢？可切换国内镜像源 (npmmirror)"; then
     npm config set registry https://registry.npmmirror.com && info "npm 源已切换为 npmmirror。"
@@ -154,10 +201,10 @@ cmd_install() {
   fi
 
   info "安装依赖 (npm install)，视网络情况可能需要几分钟..."
-  (cd "$ST_DIR" && npm install --no-audit --no-fund) || { error "npm install 失败。"; exit 1; }
+  (cd "$ST_DIR" && npm install --no-audit --no-fund --omit=dev) || { error "npm install 失败。"; exit 1; }
 
   # 保存管理脚本本体（优先 git 同步，管道模式也可用）
-  if [ ! -f "$HOME/st.sh" ] && [ "$GITHUB_USER" != "你的GitHub用户名" ]; then
+  if [ ! -f "$HOME/st.sh" ]; then
     if sync_st_script; then
       info "管理脚本已保存到 ~/st.sh"
     else
@@ -169,11 +216,12 @@ cmd_install() {
   autostart_write menu
   info "已自动开启 Termux 自启动（管理菜单模式），重启 Termux 后自动弹出管理菜单。"
 
+  port=$(get_st_port)
   echo
   info "=============================================="
   info "安装完成！"
   info "  启动方式:  bash ~/st.sh            (管理菜单)"
-  info "  访问地址:  http://127.0.0.1:${PORT}"
+  info "  访问地址:  http://127.0.0.1:${port}"
   info "  首次使用:  浏览器打开上述地址，在右上角设置中配置模型 API"
   info "             (OpenAI 兼容接口 / Claude / Gemini / 本地后端等)"
   info "  自启动:    已开启，重启 Termux 后自动弹出管理菜单"
@@ -192,23 +240,47 @@ cmd_install() {
 # ---------- 启动 ----------
 cmd_start() {
   if ! is_installed; then
-    error "尚未安装 SillyTavern，请先运行: bash st.sh install"
+    error "尚未安装 SillyTavern，请先运行: bash ~/st.sh install"
     press_enter
     return 1
   fi
   if [ ! -d "$ST_DIR/node_modules" ]; then
     info "检测到依赖未安装，正在安装 (npm install)..."
-    (cd "$ST_DIR" && npm install --no-audit --no-fund) || { error "npm install 失败。"; press_enter; return 1; }
+    (cd "$ST_DIR" && npm install --no-audit --no-fund --omit=dev) || { error "npm install 失败。"; press_enter; return 1; }
   fi
-  info "启动 SillyTavern，请用浏览器访问 http://127.0.0.1:${PORT}"
+
+  local port wake_locked=0 rc=0
+  port=$(get_st_port)
+  if command -v termux-wake-lock >/dev/null 2>&1; then
+    if termux-wake-lock 2>/dev/null; then
+      wake_locked=1
+      trap 'termux-wake-unlock 2>/dev/null || true' EXIT
+    fi
+  fi
+
+  info "启动 SillyTavern，请用浏览器访问 http://127.0.0.1:${port}"
   info "按 Ctrl+C 停止服务。"
-  cd "$ST_DIR" && node server.js
+  trap 'true' INT
+  (cd "$ST_DIR" && node server.js)
+  rc=$?
+  trap - INT
+
+  if [ "$wake_locked" = "1" ]; then
+    termux-wake-unlock 2>/dev/null || true
+    trap - EXIT
+  fi
+
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 130 ]; then
+    error "SillyTavern 异常退出（退出码: ${rc}），请查看上方日志。"
+  fi
+  press_enter
+  return "$rc"
 }
 
 # ---------- 更新 ----------
 cmd_update() {
   if ! is_installed; then
-    error "尚未安装 SillyTavern，请先运行: bash st.sh install"
+    error "尚未安装 SillyTavern，请先运行: bash ~/st.sh install"
     press_enter
     return 1
   fi
@@ -222,14 +294,12 @@ cmd_update() {
   info "拉取最新代码..."
   (cd "$ST_DIR" && git pull --ff-only) || { error "更新失败，请检查网络或本地文件改动。"; press_enter; return 1; }
   info "更新依赖 (npm install)..."
-  (cd "$ST_DIR" && npm install --no-audit --no-fund) || { error "npm install 失败。"; press_enter; return 1; }
+  (cd "$ST_DIR" && npm install --no-audit --no-fund --omit=dev) || { error "npm install 失败。"; press_enter; return 1; }
   # 同步更新管理脚本本体
-  if [ "$GITHUB_USER" != "你的GitHub用户名" ]; then
-    if sync_st_script; then
-      info "管理脚本已同步到最新版"
-    else
-      warn "管理脚本同步失败（网络问题），可稍后重试: bash ~/st.sh update"
-    fi
+  if sync_st_script; then
+    info "管理脚本已同步到最新版（重启管理面板后生效）"
+  else
+    warn "管理脚本同步失败（网络问题），可稍后重试: bash ~/st.sh update"
   fi
   info "更新完毕！"
   info "当前 SillyTavern 版本: $(git -C "$ST_DIR" log -1 --format='%h %cs %s' 2>/dev/null)"
@@ -238,18 +308,44 @@ cmd_update() {
 
 # ---------- 切换酒馆版本 ----------
 # 纯 bash 版本号比较：$1 > $2 返回 1；相等返回 0；$1 < $2 返回 2
+# 兼容带后缀的版本号（如 1.11.4-1、1.12.0-preview）：
+#   主版本号不同时按段数值比较；主版本号相同时数字修订后缀高于无后缀，字母预发布后缀低于无后缀
 ver_cmp() {
+  local v1="$1" v2="$2"
+  local base1="${v1%%-*}" base2="${v2%%-*}"
+  local suf1="" suf2=""
+  [[ "$v1" == *-* ]] && suf1="${v1#*-}"
+  [[ "$v2" == *-* ]] && suf2="${v2#*-}"
+
   local -a a b
   local i ai bi
-  IFS='.' read -r -a a <<< "$1"
-  IFS='.' read -r -a b <<< "$2"
+  IFS='.' read -r -a a <<< "$base1"
+  IFS='.' read -r -a b <<< "$base2"
   for ((i=0; i<${#a[@]} || i<${#b[@]}; i++)); do
-    ai=${a[$i]:-0}
-    bi=${b[$i]:-0}
-    if ((10#$ai > 10#$bi)); then return 1; fi
-    if ((10#$ai < 10#$bi)); then return 2; fi
+    ai="${a[$i]:-0}"
+    bi="${b[$i]:-0}"
+    if [[ "$ai" =~ ^[0-9]+$ ]] && [[ "$bi" =~ ^[0-9]+$ ]]; then
+      if ((10#$ai > 10#$bi)); then return 1; fi
+      if ((10#$ai < 10#$bi)); then return 2; fi
+    else
+      if [[ "$ai" > "$bi" ]]; then return 1; fi
+      if [[ "$ai" < "$bi" ]]; then return 2; fi
+    fi
   done
-  return 0
+
+  if [ "$suf1" = "$suf2" ]; then return 0; fi
+  if [ -z "$suf1" ]; then
+    if [[ "$suf2" =~ ^[0-9]+$ ]]; then return 2; else return 1; fi
+  fi
+  if [ -z "$suf2" ]; then
+    if [[ "$suf1" =~ ^[0-9]+$ ]]; then return 1; else return 2; fi
+  fi
+  if [[ "$suf1" =~ ^[0-9]+$ ]] && [[ "$suf2" =~ ^[0-9]+$ ]]; then
+    if ((10#$suf1 > 10#$suf2)); then return 1; fi
+    if ((10#$suf1 < 10#$suf2)); then return 2; fi
+    return 0
+  fi
+  if [[ "$suf1" > "$suf2" ]]; then return 1; else return 2; fi
 }
 
 # 获取酒馆仓库的默认分支名（origin/HEAD 指向的分支，如 release）
@@ -273,12 +369,10 @@ st_default_branch() {
 # 检出到指定版本：失败时显示真实错误，并自动暂存本地改动后重试（$1=检出目标）
 st_checkout() {
   local out
-  out=$(cd "$ST_DIR" && git checkout "$1" 2>&1)
-  if [ $? -ne 0 ]; then
+  if ! out=$(cd "$ST_DIR" && git checkout "$1" 2>&1); then
     warn "直接检出 $1 失败（通常是有本地文件改动），自动暂存改动后重试..."
     (cd "$ST_DIR" && git stash push -u -m "st-version-switch" >/dev/null 2>&1)
-    out=$(cd "$ST_DIR" && git checkout "$1" 2>&1)
-    if [ $? -ne 0 ]; then
+    if ! out=$(cd "$ST_DIR" && git checkout "$1" 2>&1); then
       error "检出 $1 失败，git 错误信息如下："
       echo "$out"
       warn "可先手动运行: git -C ~/SillyTavern status 查看本地改动。"
@@ -300,7 +394,7 @@ cmd_switch() {
   local defbr
   defbr=$(st_default_branch)
   info "正在获取 SillyTavern 所有可用版本..."
-  local raw line tag sel target cur i pos total found
+  local raw line tag sel target cur cur_branch i pos total found rc
   # 纯 bash 解析：只依赖 git，避免 awk/sed/sort 等外部命令在部分设备上崩溃
   raw=$(git ls-remote --tags --refs "$ST_REPO" 2>/dev/null)
   if [ -z "$raw" ]; then
@@ -321,7 +415,8 @@ cmd_switch() {
     pos=${#versions[@]}
     for ((i=0; i<${#versions[@]}; i++)); do
       ver_cmp "$tag" "${versions[$i]}"
-      if [ "$?" = "1" ]; then
+      rc=$?
+      if [ "$rc" = "1" ]; then
         pos=$i
         break
       fi
@@ -373,8 +468,14 @@ cmd_switch() {
     fi
   fi
 
-  cur=$(git -C "$ST_DIR" describe --tags --exact-match 2>/dev/null || echo "$defbr")
-  if [ "$cur" = "$target" ]; then
+  # 区分分支模式与固定版本（游离 HEAD）模式，避免分支刚好打 tag 时误判
+  cur_branch=$(git -C "$ST_DIR" symbolic-ref -q --short HEAD 2>/dev/null)
+  if [ -n "$cur_branch" ]; then
+    cur="$cur_branch"
+  else
+    cur=$(git -C "$ST_DIR" describe --tags --exact-match 2>/dev/null || echo "")
+  fi
+  if [ -n "$cur" ] && [ "$cur" = "$target" ]; then
     info "当前已经在该版本（$target），无需切换。"
     press_enter
     return 0
@@ -391,13 +492,17 @@ cmd_switch() {
   if [ "$target" = "$defbr" ]; then
     info "拉取 ${defbr} 分支最新代码..."
     st_checkout "$defbr" || { press_enter; return 1; }
-    (cd "$ST_DIR" && git pull --ff-only origin "$defbr" >/dev/null 2>&1) \
-      || { error "拉取更新失败，请检查网络。"; press_enter; return 1; }
+    local perr
+    if ! perr=$(cd "$ST_DIR" && git pull --ff-only origin "$defbr" 2>&1); then
+      error "拉取更新失败，git 错误信息如下："
+      echo "$perr"
+      press_enter
+      return 1
+    fi
   else
     info "拉取版本 $target ..."
     local ferr
-    ferr=$(cd "$ST_DIR" && git fetch --depth 1 origin tag "$target" 2>&1)
-    if [ $? -ne 0 ]; then
+    if ! ferr=$(cd "$ST_DIR" && git fetch --depth 1 origin tag "$target" 2>&1); then
       error "拉取版本 $target 失败，git 错误信息如下："
       echo "$ferr"
       press_enter
@@ -407,7 +512,7 @@ cmd_switch() {
   fi
 
   info "正在重新安装依赖 (npm install)，视网络情况可能需要几分钟..."
-  (cd "$ST_DIR" && npm install --no-audit --no-fund) \
+  (cd "$ST_DIR" && npm install --no-audit --no-fund --omit=dev) \
     || { error "npm install 失败。"; press_enter; return 1; }
 
   echo
@@ -429,9 +534,15 @@ cmd_uninstall() {
   if confirm "确定要卸载吗？"; then
     rm -rf "$ST_DIR"
     info "已删除 $ST_DIR"
+    # 自动关闭 Termux 自启动，避免下次打开 Termux 时触发自动重装
+    if autostart_is_on; then
+      autostart_remove
+      info "已同步关闭 Termux 自启动。"
+    fi
     if [ -f "$HOME/st.sh" ] && confirm "是否同时删除管理脚本 ~/st.sh ?"; then
       rm -f "$HOME/st.sh"
-      info "已删除 ~/st.sh"
+      rm -rf "$HOME/.st-tools-sync"
+      info "已删除 ~/st.sh 及脚本缓存目录。"
     fi
     info "卸载完成。依赖 (nodejs-lts, git) 已保留，如需一并移除:"
     info "  pkg uninstall nodejs-lts git"
@@ -443,6 +554,8 @@ cmd_uninstall() {
 
 # ---------- 状态 ----------
 cmd_status() {
+  local port
+  port=$(get_st_port)
   echo "---- 系统信息 ----"
   echo "架构:        $(uname -m)"
   echo "Node.js:     $(node --version 2>/dev/null || echo '未安装')"
@@ -451,7 +564,7 @@ cmd_status() {
     echo "SillyTavern: 已安装"
     echo "安装目录:    $ST_DIR"
     echo "当前版本:    $(git -C "$ST_DIR" log -1 --format='%h %cs %s' 2>/dev/null)"
-    echo "监听地址:    http://127.0.0.1:${PORT}"
+    echo "监听地址:    http://127.0.0.1:${port}"
   else
     echo "SillyTavern: 未安装"
   fi
@@ -463,16 +576,16 @@ cmd_status() {
 # 用带标记的代码块管理，可随时开启/关闭/切换模式。
 
 autostart_is_on() {
-  [ -f "$HOME/.bashrc" ] && grep -q "$AUTOSTART_BEGIN" "$HOME/.bashrc"
+  [ -f "$HOME/.bashrc" ] && grep -qF "$AUTOSTART_BEGIN" "$HOME/.bashrc"
 }
 
-# 用纯 bash 删除 ~/.bashrc 中的自启动配置块（避免依赖 sed）
+# 用纯 bash 删除 ~/.bashrc 中的自启动配置块（避免依赖 sed，且保留无末尾换行符的最后一行）
 autostart_remove() {
   if [ -f "$HOME/.bashrc" ] && autostart_is_on; then
     local tmp line skip=0
     tmp="$HOME/.bashrc.st.tmp"
     : > "$tmp"
-    while IFS= read -r line; do
+    while IFS= read -r line || [ -n "$line" ]; do
       if [ "$line" = "$AUTOSTART_BEGIN" ]; then
         skip=1
       fi
@@ -483,7 +596,7 @@ autostart_remove() {
         skip=0
       fi
     done < "$HOME/.bashrc"
-    mv "$tmp" "$HOME/.bashrc"
+    mv -f "$tmp" "$HOME/.bashrc"
     info "已清除旧的自动启动配置。"
   fi
 }
@@ -491,10 +604,14 @@ autostart_remove() {
 # $1 = menu（默认）| direct
 autostart_write() {
   autostart_remove
+  # 若 ~/.bashrc 非空且末尾没有换行符，先补换行符，避免标记拼接到上一行末尾
+  if [ -s "$HOME/.bashrc" ] && [ -n "$(tail -c 1 "$HOME/.bashrc" 2>/dev/null)" ]; then
+    printf '\n' >> "$HOME/.bashrc"
+  fi
   {
     echo "$AUTOSTART_BEGIN"
     echo "# 由 st.sh 自动管理，请勿手动修改；临时跳过可执行: export ST_SKIP_AUTOSTART=1"
-    echo 'if [ -f "$HOME/st.sh" ] && [ -z "$ST_SKIP_AUTOSTART" ]; then'
+    echo 'if [[ $- == *i* ]] && [ -f "$HOME/st.sh" ] && [ -z "$ST_SKIP_AUTOSTART" ]; then'
     if [ "$1" = "direct" ]; then
       echo '    bash "$HOME/st.sh" start'
     else
@@ -582,14 +699,17 @@ cmd_autostart() {
 
 # ---------- 交互式菜单 ----------
 cmd_menu() {
+  local installed choice
   while true; do
     clear
+    installed=0
+    is_installed && installed=1
     echo
     echo -e "${GREEN}  ══════════════════════════════════════════${NC}"
     echo -e "     ${BOLD}🍺 SillyTavern${NC}管理面板"
     echo -e "${GREEN}  ══════════════════════════════════════════${NC}"
     echo
-    if is_installed; then
+    if [ "$installed" = "1" ]; then
       echo -e "   ${CYAN}1)${NC} 启动 SillyTavern"
       echo -e "   ${CYAN}2)${NC} 更新 SillyTavern"
       echo -e "   ${CYAN}3)${NC} 卸载 SillyTavern"
@@ -599,32 +719,42 @@ cmd_menu() {
     else
       echo -e "   ${CYAN}1)${NC} 一键安装 SillyTavern"
       echo -e "   ${CYAN}2)${NC} 查看状态信息"
-      echo -e "   ${CYAN}5)${NC} 设置 Termux 自启动"
+      echo -e "   ${CYAN}3)${NC} 设置 Termux 自启动"
     fi
     echo -e "   ${CYAN}0)${NC} 退出"
     echo
     echo -e "${GREEN}  ──────────────────────────────────────────${NC}"
-    echo -e "   状态: ${BOLD}$(is_installed && echo -n 已安装 || echo -n 未安装)${NC} | 自启动: ${BOLD}$(autostart_is_on && echo -n 开启 || echo -n 关闭)${NC} | Node: $(node --version 2>/dev/null || echo 未安装)"
+    echo -e "   状态: ${BOLD}$([ "$installed" = "1" ] && echo -n 已安装 || echo -n 未安装)${NC} | 自启动: ${BOLD}$(autostart_is_on && echo -n 开启 || echo -n 关闭)${NC} | Node: $(node --version 2>/dev/null || echo 未安装)"
     echo -e "${GREEN}  ──────────────────────────────────────────${NC}"
     echo
-    read -r -p "  请选择 [0-6]: " choice
-    case "$choice" in
-      1)
-        if is_installed; then cmd_start; else FROM_MENU=1 cmd_install; fi
-        ;;
-      2)
-        if is_installed; then cmd_update; else cmd_status; fi
-        ;;
-      3) cmd_uninstall ;;
-      4) cmd_status ;;
-      5) cmd_autostart ;;
-      6) cmd_switch ;;
-      0)
-        echo "再见！"
-        break
-        ;;
-      *) warn "无效选择，请重新输入。" ;;
-    esac
+    if [ "$installed" = "1" ]; then
+      read -r -p "  请选择 [0-6]: " choice
+      case "$choice" in
+        1) cmd_start ;;
+        2) cmd_update ;;
+        3) cmd_uninstall ;;
+        4) cmd_status ;;
+        5) cmd_autostart ;;
+        6) cmd_switch ;;
+        0)
+          echo "再见！"
+          break
+          ;;
+        *) warn "无效选择，请重新输入。"; sleep 1 ;;
+      esac
+    else
+      read -r -p "  请选择 [0-3]: " choice
+      case "$choice" in
+        1) FROM_MENU=1 cmd_install ;;
+        2) cmd_status ;;
+        3) cmd_autostart ;;
+        0)
+          echo "再见！"
+          break
+          ;;
+        *) warn "无效选择，请重新输入。"; sleep 1 ;;
+      esac
+    fi
   done
 }
 
@@ -647,7 +777,7 @@ usage() {
 main() {
   case "${1:-}" in
     "")
-      if [ "${NONINTERACTIVE:-0}" = "1" ]; then
+      if [ "$NONINTERACTIVE" = "1" ]; then
         cmd_install
       elif ! is_installed; then
         # 首次使用：直接自动安装 SillyTavern，无需手动选择
@@ -658,13 +788,13 @@ main() {
         cmd_menu
       fi
       ;;
-    install)   cmd_install ;;
-    start)     cmd_start ;;
-    update)    cmd_update ;;
-    uninstall) cmd_uninstall ;;
-    status|info) cmd_status ;;
-    autostart) cmd_autostart "${2:-}" ;;
-    switch) cmd_switch "${2:-}" ;;
+    install)        cmd_install ;;
+    start)          cmd_start ;;
+    update)         cmd_update ;;
+    uninstall)      cmd_uninstall ;;
+    status|info)    cmd_status ;;
+    autostart)      cmd_autostart "${2:-}" ;;
+    switch)         cmd_switch "${2:-}" ;;
     help|-h|--help) usage ;;
     *)
       warn "未知命令: $1"

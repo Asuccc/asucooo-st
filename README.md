@@ -30,10 +30,10 @@
 **方法一（推荐）：jsDelivr CDN —— 国内用户首选，无需安装 git，安装稳定版**
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/Asuccc/asucooo-st@v1.0/st.sh -o ~/st.sh && bash ~/st.sh
+curl -fsSL https://cdn.jsdelivr.net/gh/Asuccc/asucooo-st@v1.1/st.sh -o ~/st.sh && bash ~/st.sh
 ```
 
-> 稳定版链接（v1.0 标签）缓存可靠、内容固定；需要体验最新改动时用「方法三」git 方式。
+> 稳定版链接（v1.1 标签）缓存可靠、内容固定；需要体验最新改动时用「方法三」git 方式。
 
 **方法二：GitHub 官方 raw —— 国外网络直连更快**
 
@@ -128,7 +128,7 @@ SillyTavern 是一个前端界面，**需要连接模型后端才能对话**：
 
 **Q: 安装/更新时提示「管理脚本同步失败」？**
 
-A: 管理脚本自更新优先走 `github.com` 的 git，失败一般是网络波动，稍后重试 `bash ~/st.sh update` 即可；也可以重新执行「方法一」的 git 安装命令强制拉取最新版。
+A: 管理脚本自更新优先走 `github.com` 的 git，失败一般是网络波动，稍后重试 `bash ~/st.sh update` 即可；也可以重新执行「方法三」的 git 安装命令强制拉取最新版。
 
 **Q: npm install 很慢或失败？**
 
@@ -144,18 +144,19 @@ A: 本脚本仅适配 `aarch64`，运行 `uname -m` 查看你的设备架构。
 
 **Q: 如何在电脑浏览器上访问手机里的 SillyTavern？**
 
-A: 手机和电脑连接同一 WiFi，编辑 `~/SillyTavern/default/config.yaml`：
+A: 手机和电脑连接同一 WiFi，首次启动后会生成 `~/SillyTavern/config.yaml`（注意不要修改 `default/config.yaml` 模板，否则会影响后续更新），编辑 `~/SillyTavern/config.yaml`：
 
 ```yaml
 listen: true        # 开启局域网监听
-whitelistMode: true # 建议开启白名单模式
+whitelistMode: true # 建议开启白名单模式（在 whitelist 中添加电脑的局域网 IP）
+basicAuthMode: true # 建议开启账号密码认证（在 basicAuthUser 中设置用户名和密码）
 ```
 
-然后在设置中设置用户名密码，重启后通过 `http://手机局域网IP:8000` 访问。
+保存并重启 SillyTavern 后，即可通过 `http://手机局域网IP:8000` 访问。
 
 **Q: 如何修改端口？**
 
-A: 编辑 `~/SillyTavern/default/config.yaml` 中的 `port` 字段，然后重启。
+A: 编辑 `~/SillyTavern/config.yaml` 中的顶层 `port` 字段，然后重启（脚本会自动读取修改后的端口）。
 
 **Q: 聊天记录存在哪里？**
 
