@@ -12,6 +12,7 @@
 #    bash st.sh autostart    # 设置打开 Termux 自启动
 #    bash st.sh switch       # 切换 SillyTavern 版本
 #    bash st.sh memory       # 设置 Node.js 内存上限（防内存不足闪退）
+#    bash st.sh mirror       # 设置国内免代理加速镜像（GitHub / npm）
 #
 #  仓库: https://github.com/Asuccc/asucooo-st
 # ============================================================
@@ -26,6 +27,14 @@ BASE_URL="https://raw.githubusercontent.com/${GITHUB_USER}/${REPO_NAME}/main"
 TOOLS_REPO="https://github.com/${GITHUB_USER}/${REPO_NAME}.git"
 PORT=8000
 MEM_LIMIT_FILE="$HOME/.st-memory-limit"             # Node.js 内存上限配置（单位 MB，不存在则使用默认）
+GH_MIRROR_FILE="$HOME/.st-gh-mirror"                # GitHub 加速镜像配置（空=自动，direct=直连，或镜像前缀 URL）
+GH_MIRRORS=(
+  "https://gh-proxy.com/"
+  "https://ghfast.top/"
+  "https://hk.gh-proxy.org/"
+)
+RESOLVED_GH_MIRROR=""
+RESOLVED_GH_MIRROR_DONE=0
 
 # 自启动管理（写入 ~/.bashrc 的标记，用于定位和删除配置块）
 AUTOSTART_BEGIN="# >>> ST-AUTOSTART-BEGIN >>>"
@@ -161,6 +170,87 @@ check_env() {
   fi
 }
 
+# ---------- GitHub / 国内网络加速 ----------
+# 读取配置的 GitHub 镜像模式：空=自动探测，direct=强制直连，或以 / 结尾的镜像前缀 URL
+get_gh_mirror_conf() {
+  local val
+  if [ -f "$GH_MIRROR_FILE" ]; then
+    IFS= read -r val < "$GH_MIRROR_FILE" 2>/dev/null || true
+    echo "$val"
+    return
+  fi
+  echo ""
+}
+
+# 解析本次运行实际使用的 GitHub 加速前缀，写入 RESOLVED_GH_MIRROR（空=直连，非空=以 / 结尾的前缀）
+resolve_gh_mirror() {
+  if [ "$RESOLVED_GH_MIRROR_DONE" = "1" ]; then
+    return 0
+  fi
+  local conf m
+  conf=$(get_gh_mirror_conf)
+  if [ "$conf" = "direct" ]; then
+    RESOLVED_GH_MIRROR=""
+    RESOLVED_GH_MIRROR_DONE=1
+    return 0
+  fi
+  if [ -n "$conf" ]; then
+    [[ "$conf" != */ ]] && conf="${conf}/"
+    RESOLVED_GH_MIRROR="$conf"
+    RESOLVED_GH_MIRROR_DONE=1
+    return 0
+  fi
+
+  # 自动模式：优先测试直连 GitHub；若直连不通，则依次探测内置国内加速镜像
+  if curl -fsSI --max-time 4 "https://github.com" >/dev/null 2>&1; then
+    RESOLVED_GH_MIRROR=""
+    RESOLVED_GH_MIRROR_DONE=1
+    return 0
+  fi
+  for m in "${GH_MIRRORS[@]}"; do
+    if curl -fsSL --max-time 5 "${m}${BASE_URL}/st.sh" -o /dev/null 2>/dev/null; then
+      RESOLVED_GH_MIRROR="$m"
+      RESOLVED_GH_MIRROR_DONE=1
+      return 0
+    fi
+  done
+  RESOLVED_GH_MIRROR=""
+  RESOLVED_GH_MIRROR_DONE=1
+  return 0
+}
+
+# 执行访问 GitHub 的 git 命令：透明应用加速镜像，不修改仓库 .git/config
+git_gh() {
+  resolve_gh_mirror
+  if [ -n "$RESOLVED_GH_MIRROR" ]; then
+    git -c "url.${RESOLVED_GH_MIRROR}https://github.com/.insteadOf=https://github.com/" "$@"
+  else
+    git "$@"
+  fi
+}
+
+# 尝试将 Termux apt 源切换为国内镜像（仅在国内镜像可达且当前非国内源时切换）
+setup_termux_mirror() {
+  local prefix="${PREFIX:-/data/data/com.termux/files/usr}"
+  local src="$prefix/etc/apt/sources.list"
+  local url
+  [ -f "$src" ] || return 0
+  if grep -Eq 'mirrors\.(tuna\.tsinghua|ustc|bfsu|aliyun)' "$src" 2>/dev/null; then
+    return 0
+  fi
+  for url in \
+    "https://mirrors.tuna.tsinghua.edu.cn/termux/apt/termux-main" \
+    "https://mirrors.ustc.edu.cn/termux/apt/termux-main"; do
+    if curl -fsSI --max-time 4 "${url}/dists/stable/Release" >/dev/null 2>&1; then
+      cp "$src" "${src}.st.bak" 2>/dev/null || true
+      printf 'deb %s stable main\n' "$url" > "$src"
+      info "已自动切换 Termux 软件源至国内镜像: ${url}"
+      return 0
+    fi
+  done
+  return 1
+}
+
 # 原子替换 ~/st.sh：校验非空与 bash 语法无误后再替换，避免原地覆写正在运行的脚本
 install_st_script_from() {
   local src="$1"
@@ -175,21 +265,23 @@ install_st_script_from() {
 }
 
 # 同步管理脚本本体到 ~/st.sh
-# 优先走 github.com 的 git（安装 SillyTavern 用的就是它，一般可达）；
-# raw.githubusercontent.com 在国内常被墙，curl（raw -> jsDelivr）作兜底。
+# 优先走 git（自动适配国内加速镜像）；失败后依次尝试多个国内加速网关与 CDN 兜底。
 sync_st_script() {
   local tmp="$HOME/.st-tools-sync"
   local dl_tmp="$HOME/.st.sh.download"
-  local git_ok=0
+  local git_ok=0 url
+  local -a urls=()
+
+  resolve_gh_mirror
 
   if command -v git >/dev/null 2>&1; then
     if [ -d "$tmp/.git" ]; then
-      if (cd "$tmp" && git fetch --depth 1 origin main >/dev/null 2>&1 && git reset --hard FETCH_HEAD >/dev/null 2>&1); then
+      if (cd "$tmp" && git_gh fetch --depth 1 origin main >/dev/null 2>&1 && git reset --hard FETCH_HEAD >/dev/null 2>&1); then
         git_ok=1
       fi
     else
       rm -rf "$tmp"
-      if git clone --depth 1 "$TOOLS_REPO" "$tmp" >/dev/null 2>&1; then
+      if git_gh clone --depth 1 "$TOOLS_REPO" "$tmp" >/dev/null 2>&1; then
         git_ok=1
       fi
     fi
@@ -198,17 +290,23 @@ sync_st_script() {
     fi
   fi
 
-  # 兜底：curl 下载（raw 失败则尝试 jsDelivr CDN）
-  rm -f "$dl_tmp"
-  if curl -fsSL "$BASE_URL/st.sh" -o "$dl_tmp" 2>/dev/null && install_st_script_from "$dl_tmp"; then
+  # 兜底：curl 多节点依次尝试（优先国内可用镜像，避免单节点被重置）
+  [ -n "$RESOLVED_GH_MIRROR" ] && urls+=("${RESOLVED_GH_MIRROR}${BASE_URL}/st.sh")
+  urls+=(
+    "https://gh-proxy.com/${BASE_URL}/st.sh"
+    "https://ghfast.top/${BASE_URL}/st.sh"
+    "https://hk.gh-proxy.org/${BASE_URL}/st.sh"
+    "https://gcore.jsdelivr.net/gh/${GITHUB_USER}/${REPO_NAME}@main/st.sh"
+    "https://testingcf.jsdelivr.net/gh/${GITHUB_USER}/${REPO_NAME}@main/st.sh"
+    "${BASE_URL}/st.sh"
+  )
+  for url in "${urls[@]}"; do
     rm -f "$dl_tmp"
-    return 0
-  fi
-  rm -f "$dl_tmp"
-  if curl -fsSL "https://cdn.jsdelivr.net/gh/${GITHUB_USER}/${REPO_NAME}@main/st.sh" -o "$dl_tmp" 2>/dev/null && install_st_script_from "$dl_tmp"; then
-    rm -f "$dl_tmp"
-    return 0
-  fi
+    if curl -fsSL --max-time 12 "$url" -o "$dl_tmp" 2>/dev/null && install_st_script_from "$dl_tmp"; then
+      rm -f "$dl_tmp"
+      return 0
+    fi
+  done
   rm -f "$dl_tmp"
   return 1
 }
@@ -227,8 +325,23 @@ cmd_install() {
   echo "=============================================="
   check_env
 
+  info "检测网络环境..."
+  resolve_gh_mirror
+  if [ -n "$RESOLVED_GH_MIRROR" ]; then
+    info "检测到 GitHub 直连受限，已自动启用国内加速: ${RESOLVED_GH_MIRROR}"
+    setup_termux_mirror || true
+  fi
+
   info "更新软件源..."
-  pkg update -y || { error "pkg update 失败，请检查网络连接。"; exit 1; }
+  if ! pkg update -y; then
+    warn "默认软件源更新失败，尝试切换国内 Termux 镜像源重试..."
+    if setup_termux_mirror && pkg update -y; then
+      :
+    else
+      error "pkg update 失败，请检查网络连接。"
+      exit 1
+    fi
+  fi
 
   if confirm "是否升级全部系统包？(首次使用建议执行，耗时较长)"; then
     pkg upgrade -y || { error "pkg upgrade 失败。"; exit 1; }
@@ -254,7 +367,9 @@ cmd_install() {
   fi
   info "Node.js 版本: v${node_ver} ✓"
 
-  if confirm "npm 官方源下载慢？可切换国内镜像源 (npmmirror)"; then
+  if [ -n "$RESOLVED_GH_MIRROR" ]; then
+    npm config set registry https://registry.npmmirror.com && info "已自动切换 npm 国内镜像源 (npmmirror)。"
+  elif confirm "npm 官方源下载慢？可切换国内镜像源 (npmmirror)"; then
     npm config set registry https://registry.npmmirror.com && info "npm 源已切换为 npmmirror。"
   fi
 
@@ -262,7 +377,7 @@ cmd_install() {
     warn "检测到 $ST_DIR 已存在，跳过克隆。"
   else
     info "克隆 SillyTavern 官方仓库（官方默认稳定分支，浅克隆以节省空间）..."
-    git clone --depth 1 "$ST_REPO" "$ST_DIR" || { error "克隆失败，请检查网络。"; exit 1; }
+    git_gh clone --depth 1 "$ST_REPO" "$ST_DIR" || { error "克隆失败，请检查网络或尝试在菜单中切换加速镜像。"; exit 1; }
   fi
 
   info "安装依赖 (npm install)，视网络情况可能需要几分钟..."
@@ -367,7 +482,7 @@ cmd_update() {
     st_checkout "$defbr" || { press_enter; return 1; }
   fi
   info "拉取最新代码..."
-  (cd "$ST_DIR" && git pull --ff-only) || { error "更新失败，请检查网络或本地文件改动。"; press_enter; return 1; }
+  (cd "$ST_DIR" && git_gh pull --ff-only) || { error "更新失败，请检查网络、本地文件改动或尝试在首页「网络加速设置」切换镜像。"; press_enter; return 1; }
   info "更新依赖 (npm install)..."
   (cd "$ST_DIR" && npm install --no-audit --no-fund --omit=dev) || { error "npm install 失败。"; press_enter; return 1; }
   # 同步更新管理脚本本体
@@ -471,7 +586,7 @@ cmd_switch() {
   info "正在获取 SillyTavern 所有可用版本..."
   local raw line tag sel target cur cur_branch i pos total found rc
   # 纯 bash 解析：只依赖 git，避免 awk/sed/sort 等外部命令在部分设备上崩溃
-  raw=$(git ls-remote --tags --refs "$ST_REPO" 2>/dev/null)
+  raw=$(git_gh ls-remote --tags --refs "$ST_REPO" 2>/dev/null)
   if [ -z "$raw" ]; then
     error "获取版本列表失败（网络问题或 git 异常）。"
     error "可手动验证: git ls-remote --tags --refs https://github.com/SillyTavern/SillyTavern.git"
@@ -568,7 +683,7 @@ cmd_switch() {
     info "拉取 ${defbr} 分支最新代码..."
     st_checkout "$defbr" || { press_enter; return 1; }
     local perr
-    if ! perr=$(cd "$ST_DIR" && git pull --ff-only origin "$defbr" 2>&1); then
+    if ! perr=$(cd "$ST_DIR" && git_gh pull --ff-only origin "$defbr" 2>&1); then
       error "拉取更新失败，git 错误信息如下："
       echo "$perr"
       press_enter
@@ -577,7 +692,7 @@ cmd_switch() {
   else
     info "拉取版本 $target ..."
     local ferr
-    if ! ferr=$(cd "$ST_DIR" && git fetch --depth 1 origin tag "$target" 2>&1); then
+    if ! ferr=$(cd "$ST_DIR" && git_gh fetch --depth 1 origin tag "$target" 2>&1); then
       error "拉取版本 $target 失败，git 错误信息如下："
       echo "$ferr"
       press_enter
@@ -615,7 +730,7 @@ cmd_uninstall() {
       info "已同步关闭 Termux 自启动。"
     fi
     if [ -f "$HOME/st.sh" ] && confirm "是否同时删除管理脚本 ~/st.sh ?"; then
-      rm -f "$HOME/st.sh" "$MEM_LIMIT_FILE"
+      rm -f "$HOME/st.sh" "$MEM_LIMIT_FILE" "$GH_MIRROR_FILE"
       rm -rf "$HOME/.st-tools-sync"
       info "已删除 ~/st.sh 及脚本配置/缓存。"
     fi
@@ -629,9 +744,15 @@ cmd_uninstall() {
 
 # ---------- 状态 ----------
 cmd_status() {
-  local port mem_mb
+  local port mem_mb gh_conf gh_label
   port=$(get_st_port)
   mem_mb=$(get_mem_limit)
+  gh_conf=$(get_gh_mirror_conf)
+  case "$gh_conf" in
+    "")     gh_label="自动探测（直连不通时自动加速）" ;;
+    direct) gh_label="关闭（强制直连 GitHub）" ;;
+    *)      gh_label="${gh_conf}" ;;
+  esac
   echo
   echo -e "  ${C_BORDER}╭─${NC} ${BOLD}${C_ACCENT}系统状态信息${NC} ${C_BORDER}──────────────────────────────${NC}"
   echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}设备架构${NC}   ${C_TEXT}$(uname -m)${NC}"
@@ -642,6 +763,7 @@ cmd_status() {
   else
     echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}内存限制${NC}   ${C_MUTED}默认（Node.js 自动分配）${NC}"
   fi
+  echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}网络加速${NC}   ${C_TEXT}${gh_label}${NC}"
   if is_installed; then
     echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}安装状态${NC}   ${C_OK}● 已安装${NC}"
     echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}安装目录${NC}   ${C_TEXT}${ST_DIR}${NC}"
@@ -751,6 +873,105 @@ cmd_memory() {
         fi
         ;;
       8) clear_mem_limit ;;
+      0) return ;;
+      *) warn "无效选择，请重新输入。" ;;
+    esac
+  done
+}
+
+# ---------- 网络加速设置 ----------
+set_gh_mirror() {
+  local val="$1"
+  RESOLVED_GH_MIRROR=""
+  RESOLVED_GH_MIRROR_DONE=0
+  case "$val" in
+    auto|"")
+      rm -f "$GH_MIRROR_FILE"
+      info "已切换为自动模式（直连不通时自动启用国内镜像）。"
+      return 0
+      ;;
+    direct|off)
+      printf 'direct\n' > "$GH_MIRROR_FILE"
+      info "已关闭 GitHub 加速（强制直连，适合已开代理/海外网络）。"
+      return 0
+      ;;
+    http://*|https://*)
+      [[ "$val" != */ ]] && val="${val}/"
+      printf '%s\n' "$val" > "$GH_MIRROR_FILE"
+      info "已设置 GitHub 加速地址: ${val}"
+      return 0
+      ;;
+    *)
+      error "无效地址：$val（需以 https:// 开头，或使用 auto / direct）"
+      return 1
+      ;;
+  esac
+}
+
+cmd_mirror() {
+  local arg="${1:-}"
+  case "$arg" in
+    "") ;; # 进入交互子菜单
+    status)
+      local conf
+      conf=$(get_gh_mirror_conf)
+      case "$conf" in
+        "")     echo "自动模式（直连不通时自动切换国内镜像）" ;;
+        direct) echo "关闭（强制直连 GitHub）" ;;
+        *)      echo "指定镜像: ${conf}" ;;
+      esac
+      return 0
+      ;;
+    *)
+      set_gh_mirror "$arg"
+      return $?
+      ;;
+  esac
+
+  local conf npm_reg choice custom
+  while true; do
+    conf=$(get_gh_mirror_conf)
+    npm_reg=$(npm config get registry 2>/dev/null || echo "未安装 npm")
+    echo
+    echo -e "  ${C_BORDER}╭─${NC} ${BOLD}${C_ACCENT}网络加速设置${NC} ${C_BORDER}──────────────────────────────${NC}"
+    case "$conf" in
+      "")     echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}GitHub${NC}     ${C_OK}● 自动模式${NC} ${C_MUTED}（免代理自动测速）${NC}" ;;
+      direct) echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}GitHub${NC}     ${C_MUTED}○ 强制直连${NC}" ;;
+      *)      echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}GitHub${NC}     ${C_KEY}${conf}${NC}" ;;
+    esac
+    echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}npm 源${NC}     ${C_TEXT}${npm_reg}${NC}"
+    echo -e "  ${C_BORDER}╰─────────────────────────────────────────────${NC}"
+    echo
+    echo -e "    ${C_OK}${BOLD}1${NC}  ${C_TEXT}自动模式${NC}       ${C_MUTED}直连不通自动切换镜像（推荐）${NC}"
+    echo -e "    ${C_KEY}2${NC}  ${C_TEXT}gh-proxy.com${NC}   ${C_MUTED}国内 GitHub 加速网关${NC}"
+    echo -e "    ${C_KEY}3${NC}  ${C_TEXT}ghfast.top${NC}     ${C_MUTED}国内 GitHub 加速网关${NC}"
+    echo -e "    ${C_KEY}4${NC}  ${C_TEXT}hk.gh-proxy${NC}    ${C_MUTED}香港节点 GitHub 加速${NC}"
+    echo -e "    ${C_KEY}5${NC}  ${C_TEXT}自定义加速地址${NC} ${C_MUTED}输入 https://... 前缀${NC}"
+    echo -e "    ${C_KEY}6${NC}  ${C_TEXT}关闭加速${NC}       ${C_MUTED}强制直连（已开代理选此项）${NC}"
+    echo -e "    ${C_KEY}7${NC}  ${C_TEXT}切换 npm 源${NC}    ${C_MUTED}在 npmmirror 与官方源间切换${NC}"
+    echo
+    echo -e "    ${C_MUTED}0  返回首页${NC}"
+    echo -e "  ${C_BORDER}──────────────────────────────────────────────${NC}"
+    read -r -p "  ▸ 请选择 [0-7]: " choice
+    case "$choice" in
+      1) set_gh_mirror auto ;;
+      2) set_gh_mirror "https://gh-proxy.com/" ;;
+      3) set_gh_mirror "https://ghfast.top/" ;;
+      4) set_gh_mirror "https://hk.gh-proxy.org/" ;;
+      5)
+        read -r -p "  请输入加速前缀（如 https://gh-proxy.com/，回车取消）: " custom
+        [ -n "$custom" ] && set_gh_mirror "$custom"
+        ;;
+      6) set_gh_mirror direct ;;
+      7)
+        if ! command -v npm >/dev/null 2>&1; then
+          warn "尚未安装 npm。"
+        elif [[ "$npm_reg" == *npmmirror* ]]; then
+          npm config set registry https://registry.npmjs.org && info "npm 源已切回官方源。"
+        else
+          npm config set registry https://registry.npmmirror.com && info "npm 源已切换为国内源 (npmmirror)。"
+        fi
+        ;;
       0) return ;;
       *) warn "无效选择，请重新输入。" ;;
     esac
@@ -941,19 +1162,21 @@ cmd_menu() {
       echo -e "    ${C_KEY}5${NC}  ${C_TEXT}Termux 自启动${NC}      ${C_MUTED}菜单 / 直接启动 / 关闭${NC}"
       echo -e "    ${C_KEY}6${NC}  ${C_TEXT}切换酒馆版本${NC}       ${C_MUTED}切换历史版本或回退${NC}"
       echo -e "    ${C_KEY}7${NC}  ${C_TEXT}设置内存限制${NC}       ${C_MUTED}调整内存上限防闪退${NC}"
+      echo -e "    ${C_KEY}8${NC}  ${C_TEXT}网络加速设置${NC}       ${C_MUTED}国内免代理镜像 / 直连${NC}"
     else
       echo -e "  ${C_MUTED}开始使用${NC}"
       echo -e "    ${C_OK}${BOLD}1${NC}  ${BOLD}${C_TEXT}一键安装 SillyTavern${NC}  ${C_MUTED}自动装依赖并配置${NC}"
       echo -e "    ${C_KEY}2${NC}  ${C_TEXT}查看状态信息${NC}          ${C_MUTED}检查当前系统环境${NC}"
       echo -e "    ${C_KEY}3${NC}  ${C_TEXT}Termux 自启动${NC}         ${C_MUTED}设置打开自动运行${NC}"
       echo -e "    ${C_KEY}4${NC}  ${C_TEXT}设置内存限制${NC}          ${C_MUTED}预设内存上限${NC}"
+      echo -e "    ${C_KEY}5${NC}  ${C_TEXT}网络加速设置${NC}          ${C_MUTED}国内免代理镜像${NC}"
     fi
     echo
     echo -e "    ${C_MUTED}0  退出面板${NC}"
     echo
     echo -e "  ${C_BORDER}──────────────────────────────────────────────${NC}"
     if [ "$installed" = "1" ]; then
-      read -r -p "  ▸ 请选择操作 [0-7]: " choice
+      read -r -p "  ▸ 请选择操作 [0-8]: " choice
       case "$choice" in
         1) cmd_start ;;
         2) cmd_update ;;
@@ -962,6 +1185,7 @@ cmd_menu() {
         5) cmd_autostart ;;
         6) cmd_switch ;;
         7) cmd_memory ;;
+        8) cmd_mirror ;;
         0)
           echo
           echo -e "  ${C_MUTED}再见！${NC}"
@@ -970,12 +1194,13 @@ cmd_menu() {
         *) warn "无效选择，请重新输入。"; sleep 1 ;;
       esac
     else
-      read -r -p "  ▸ 请选择操作 [0-4]: " choice
+      read -r -p "  ▸ 请选择操作 [0-5]: " choice
       case "$choice" in
         1) FROM_MENU=1 cmd_install ;;
         2) cmd_status ;;
         3) cmd_autostart ;;
         4) cmd_memory ;;
+        5) cmd_mirror ;;
         0)
           echo
           echo -e "  ${C_MUTED}再见！${NC}"
@@ -1001,6 +1226,7 @@ usage() {
   echo "  autostart   设置 Termux 自启动（可用参数: on/direct/off/status）"
   echo "  switch      切换酒馆版本（可用参数: 版本号，如 switch 1.10.2）"
   echo "  memory      设置 Node.js 内存上限（可用参数: MB数值/default/status，如 memory 4096）"
+  echo "  mirror      设置国内免代理加速镜像（可用参数: auto/direct/镜像URL/status）"
   echo "  help        显示本帮助"
 }
 
@@ -1026,6 +1252,7 @@ main() {
     autostart)      cmd_autostart "${2:-}" ;;
     switch)         cmd_switch "${2:-}" ;;
     memory|mem)     cmd_memory "${2:-}" ;;
+    mirror|proxy)   cmd_mirror "${2:-}" ;;
     help|-h|--help) usage ;;
     *)
       warn "未知命令: $1"

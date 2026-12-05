@@ -8,9 +8,9 @@
 
 - **一键安装**：自动更新软件源、安装依赖、克隆官方仓库、npm 安装依赖
 - **自动自启动**：安装完成后默认开启，重启 Termux 自动弹出管理菜单
-- **交互式菜单**：启动 / 更新 / 卸载 / 查看状态 / 切换版本 / 内存限制，中文提示
+- **交互式菜单**：启动 / 更新 / 卸载 / 查看状态 / 切换版本 / 内存限制 / 网络加速，中文提示
 - **架构检测**：仅适配 `aarch64` 设备，其他架构友好提示并退出
-- **国内镜像可选**：安装时按需切换 npm 国内镜像源（npmmirror），解决下载慢的问题
+- **国内免代理加速**：自动检测 GitHub 连通性，直连受限时自动启用国内加速镜像、Termux 国内软件源及 npmmirror 镜像
 - **安全默认**：默认仅本机 `localhost` 访问，不暴露到局域网
 - **支持管道安装**：`curl | bash` 也能用（自动采用默认选项安装）
 
@@ -27,26 +27,32 @@
 
 ## 🚀 一键安装
 
-**方法一（推荐）：jsDelivr CDN —— 国内用户首选，无需安装 git，安装稳定版**
+**方法一（推荐 · 国内免代理首选）：gh-proxy 国内加速网关，无需安装 git**
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/Asuccc/asucooo-st@v1.5/st.sh -o ~/st.sh && bash ~/st.sh
+curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/Asuccc/asucooo-st/v1.6/st.sh -o ~/st.sh && bash ~/st.sh
 ```
 
-> 稳定版链接（v1.5 标签）缓存可靠、内容固定；需要体验最新改动时用「方法三」git 方式。
+> 若出现连接慢或超时，可使用下面任一国内备用线路（同一个稳定版 `v1.6` 脚本）：
+>
+> ```bash
+> # 备用 1：ghfast 加速网关
+> curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/Asuccc/asucooo-st/v1.6/st.sh -o ~/st.sh && bash ~/st.sh
+>
+> # 备用 2：jsDelivr (gcore 节点，避免 cdn.jsdelivr.net 国内重置)
+> curl -fsSL https://gcore.jsdelivr.net/gh/Asuccc/asucooo-st@v1.6/st.sh -o ~/st.sh && bash ~/st.sh
+> ```
 
-**方法二：GitHub 官方 raw —— 国外网络直连更快**
+**方法二：GitHub 官方 raw —— 海外网络或已开代理直连更快**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Asuccc/asucooo-st/main/st.sh -o ~/st.sh && bash ~/st.sh
 ```
 
-> 方法一和方法二下载的是**同一个文件**，只是网络路径不同：jsDelivr 在国内有 CDN 节点（不用梯子，国内稳定）；raw 是 GitHub 官方域名（国外快，国内时通时不通）。哪个能通就用哪个。
-
 **方法三：git 方式 —— 自动安装 git，始终获取最新版**
 
 ```bash
-pkg install -y git && rm -rf ~/.st-tools-sync && git clone --depth 1 https://github.com/Asuccc/asucooo-st.git ~/.st-tools-sync && cp ~/.st-tools-sync/st.sh ~/st.sh && bash ~/st.sh
+pkg install -y git && rm -rf ~/.st-tools-sync && git clone --depth 1 https://gh-proxy.com/https://github.com/Asuccc/asucooo-st.git ~/.st-tools-sync && cp ~/.st-tools-sync/st.sh ~/st.sh && bash ~/st.sh
 ```
 
 **脚本检测到尚未安装 SillyTavern 时，会自动进入一键安装**（更新软件源 → 装依赖 → 克隆酒馆 → 装依赖 → 开启自启动），全程无需手动选择；安装完成后自动打开管理面板。已安装过的情况下直接打开管理面板：
@@ -75,6 +81,7 @@ bash ~/st.sh
 | `bash ~/st.sh autostart` | 设置打开 Termux 自启动 |
 | `bash ~/st.sh switch` | 切换酒馆版本（如 `switch 1.10.2`） |
 | `bash ~/st.sh memory` | 设置内存上限（防内存不足闪退，如 `memory 4096`） |
+| `bash ~/st.sh mirror` | 设置国内免代理加速镜像（GitHub / npm） |
 
 ## 🔄 Termux 自启动
 
@@ -132,6 +139,20 @@ bash ~/st.sh memory          # 交互式选择内存上限
 bash ~/st.sh memory 4096     # 直接设置为 4096 MB (4 GB)
 bash ~/st.sh memory default  # 恢复默认（由 Node.js 自动分配）
 bash ~/st.sh memory status   # 查看当前内存限制
+```
+
+## 🌐 国内免代理网络加速
+
+脚本默认开启**自动探测模式**：安装、更新、切换版本时，如果检测到无法直连 GitHub，会自动切换至国内加速镜像（`gh-proxy.com` / `ghfast.top` / `hk.gh-proxy.org`），并在安装时自动切换 Termux 清华/中科大源与 npmmirror，全程无需代理。
+
+如需手动指定镜像、填写自建加速地址，或已开代理想强制直连，可在首页选择「**8) 网络加速设置**」，或使用命令：
+
+```bash
+bash ~/st.sh mirror                        # 交互式设置
+bash ~/st.sh mirror auto                   # 自动探测模式（默认）
+bash ~/st.sh mirror https://gh-proxy.com/  # 指定加速前缀
+bash ~/st.sh mirror direct                 # 关闭加速（强制直连）
+bash ~/st.sh mirror status                 # 查看当前模式
 ```
 
 ## 🔌 配置模型后端
