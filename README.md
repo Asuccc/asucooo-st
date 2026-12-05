@@ -26,7 +26,7 @@
 > 💡 首次使用 Termux 建议先执行 `pkg update -y && pkg upgrade -y`；如需读写手机共享存储（可选），运行 `termux-setup-storage` 并授予权限。
 
 ## 🚀 一键安装
-
+!!!都推荐开代理，不然特别慢
 **方法一（推荐 · 国内免代理首选）：gh-proxy 国内加速网关，无需安装 git**
 
 ```bash
