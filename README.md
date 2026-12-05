@@ -8,7 +8,7 @@
 
 - **一键安装**：自动更新软件源、安装依赖、克隆官方仓库、npm 安装依赖
 - **自动自启动**：安装完成后默认开启，重启 Termux 自动弹出管理菜单
-- **交互式菜单**：启动 / 更新 / 卸载 / 查看状态，中文提示
+- **交互式菜单**：启动 / 更新 / 卸载 / 查看状态 / 切换版本 / 内存限制，中文提示
 - **架构检测**：仅适配 `aarch64` 设备，其他架构友好提示并退出
 - **国内镜像可选**：安装时按需切换 npm 国内镜像源（npmmirror），解决下载慢的问题
 - **安全默认**：默认仅本机 `localhost` 访问，不暴露到局域网
@@ -30,10 +30,10 @@
 **方法一（推荐）：jsDelivr CDN —— 国内用户首选，无需安装 git，安装稳定版**
 
 ```bash
-curl -fsSL https://cdn.jsdelivr.net/gh/Asuccc/asucooo-st@v1.1/st.sh -o ~/st.sh && bash ~/st.sh
+curl -fsSL https://cdn.jsdelivr.net/gh/Asuccc/asucooo-st@v1.2/st.sh -o ~/st.sh && bash ~/st.sh
 ```
 
-> 稳定版链接（v1.1 标签）缓存可靠、内容固定；需要体验最新改动时用「方法三」git 方式。
+> 稳定版链接（v1.2 标签）缓存可靠、内容固定；需要体验最新改动时用「方法三」git 方式。
 
 **方法二：GitHub 官方 raw —— 国外网络直连更快**
 
@@ -74,6 +74,7 @@ bash ~/st.sh
 | `bash ~/st.sh status` | 查看状态信息 |
 | `bash ~/st.sh autostart` | 设置打开 Termux 自启动 |
 | `bash ~/st.sh switch` | 切换酒馆版本（如 `switch 1.10.2`） |
+| `bash ~/st.sh memory` | 设置内存上限（防内存不足闪退，如 `memory 4096`） |
 
 ## 🔄 Termux 自启动
 
@@ -114,6 +115,23 @@ bash ~/st.sh autostart status   # 查看当前状态
 ```bash
 bash ~/st.sh switch          # 交互式选择版本
 bash ~/st.sh switch 1.10.2   # 直接切换到指定版本
+```
+
+## 🧠 设置内存限制
+
+如果加载大型角色卡、长聊天记录或较多插件时出现 `JavaScript heap out of memory` 等内存不足闪退报错，可以在管理面板选择「**7) 设置内存限制**」调整 Node.js 内存上限（`--max-old-space-size`）：
+
+- 内置 `1024 MB` ~ `8192 MB` 常用预设，也支持自定义输入 MB 数值或恢复默认
+- 自动读取设备总内存与当前可用内存供参考，设置过高时会给出提醒
+- 设置会保存在 `~/.st-memory-limit`，下次启动 SillyTavern 时自动生效
+
+也可以用命令直接设置：
+
+```bash
+bash ~/st.sh memory          # 交互式选择内存上限
+bash ~/st.sh memory 4096     # 直接设置为 4096 MB (4 GB)
+bash ~/st.sh memory default  # 恢复默认（由 Node.js 自动分配）
+bash ~/st.sh memory status   # 查看当前内存限制
 ```
 
 ## 🔌 配置模型后端

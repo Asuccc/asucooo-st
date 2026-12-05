@@ -11,6 +11,7 @@
 #    bash st.sh status       # 查看状态信息
 #    bash st.sh autostart    # 设置打开 Termux 自启动
 #    bash st.sh switch       # 切换 SillyTavern 版本
+#    bash st.sh memory       # 设置 Node.js 内存上限（防内存不足闪退）
 #
 #  仓库: https://github.com/Asuccc/asucooo-st
 # ============================================================
@@ -24,6 +25,7 @@ ST_REPO="https://github.com/SillyTavern/SillyTavern.git"
 BASE_URL="https://raw.githubusercontent.com/${GITHUB_USER}/${REPO_NAME}/main"
 TOOLS_REPO="https://github.com/${GITHUB_USER}/${REPO_NAME}.git"
 PORT=8000
+MEM_LIMIT_FILE="$HOME/.st-memory-limit"             # Node.js 内存上限配置（单位 MB，不存在则使用默认）
 
 # 自启动管理（写入 ~/.bashrc 的标记，用于定位和删除配置块）
 AUTOSTART_BEGIN="# >>> ST-AUTOSTART-BEGIN >>>"
@@ -81,6 +83,40 @@ get_st_port() {
     done < "$cfg"
   fi
   echo "$PORT"
+}
+
+# 读取已配置的 Node.js 内存上限（单位 MB；未设置或无效时输出空）
+get_mem_limit() {
+  local val
+  if [ -f "$MEM_LIMIT_FILE" ]; then
+    IFS= read -r val < "$MEM_LIMIT_FILE" 2>/dev/null || true
+    if [[ "$val" =~ ^[0-9]+$ ]] && [ "$val" -ge 256 ]; then
+      echo "$val"
+      return
+    fi
+  fi
+  echo ""
+}
+
+# 读取设备内存信息（纯 bash 解析 /proc/meminfo，输出 "总内存MB 可用内存MB"）
+get_device_mem_mb() {
+  [ -r /proc/meminfo ] || return 1
+  local key val total_kb=0 avail_kb=0
+  while read -r key val _; do
+    case "$key" in
+      MemTotal:)
+        [[ "$val" =~ ^[0-9]+$ ]] && total_kb="$val"
+        ;;
+      MemAvailable:)
+        [[ "$val" =~ ^[0-9]+$ ]] && avail_kb="$val"
+        ;;
+    esac
+    if [ "$total_kb" -gt 0 ] && [ "$avail_kb" -gt 0 ]; then
+      break
+    fi
+  done < /proc/meminfo
+  [ "$total_kb" -gt 0 ] || return 1
+  echo "$((total_kb / 1024)) $((avail_kb / 1024))"
 }
 
 check_env() {
@@ -249,8 +285,9 @@ cmd_start() {
     (cd "$ST_DIR" && npm install --no-audit --no-fund --omit=dev) || { error "npm install 失败。"; press_enter; return 1; }
   fi
 
-  local port wake_locked=0 rc=0
+  local port mem_mb wake_locked=0 rc=0
   port=$(get_st_port)
+  mem_mb=$(get_mem_limit)
   if command -v termux-wake-lock >/dev/null 2>&1; then
     if termux-wake-lock 2>/dev/null; then
       wake_locked=1
@@ -259,9 +296,16 @@ cmd_start() {
   fi
 
   info "启动 SillyTavern，请用浏览器访问 http://127.0.0.1:${port}"
+  if [ -n "$mem_mb" ]; then
+    info "内存上限: ${mem_mb} MB (--max-old-space-size=${mem_mb})"
+  fi
   info "按 Ctrl+C 停止服务。"
   trap 'true' INT
-  (cd "$ST_DIR" && node server.js)
+  if [ -n "$mem_mb" ]; then
+    (cd "$ST_DIR" && node --max-old-space-size="${mem_mb}" server.js)
+  else
+    (cd "$ST_DIR" && node server.js)
+  fi
   rc=$?
   trap - INT
 
@@ -270,7 +314,9 @@ cmd_start() {
     trap - EXIT
   fi
 
-  if [ "$rc" -ne 0 ] && [ "$rc" -ne 130 ]; then
+  if [ "$rc" -eq 134 ] || [ "$rc" -eq 137 ]; then
+    error "SillyTavern 疑似因内存不足异常退出（退出码: ${rc}），建议在首页选择「设置内存限制」调整上限。"
+  elif [ "$rc" -ne 0 ] && [ "$rc" -ne 130 ]; then
     error "SillyTavern 异常退出（退出码: ${rc}），请查看上方日志。"
   fi
   press_enter
@@ -540,9 +586,9 @@ cmd_uninstall() {
       info "已同步关闭 Termux 自启动。"
     fi
     if [ -f "$HOME/st.sh" ] && confirm "是否同时删除管理脚本 ~/st.sh ?"; then
-      rm -f "$HOME/st.sh"
+      rm -f "$HOME/st.sh" "$MEM_LIMIT_FILE"
       rm -rf "$HOME/.st-tools-sync"
-      info "已删除 ~/st.sh 及脚本缓存目录。"
+      info "已删除 ~/st.sh 及脚本配置/缓存。"
     fi
     info "卸载完成。依赖 (nodejs-lts, git) 已保留，如需一并移除:"
     info "  pkg uninstall nodejs-lts git"
@@ -554,12 +600,18 @@ cmd_uninstall() {
 
 # ---------- 状态 ----------
 cmd_status() {
-  local port
+  local port mem_mb
   port=$(get_st_port)
+  mem_mb=$(get_mem_limit)
   echo "---- 系统信息 ----"
   echo "架构:        $(uname -m)"
   echo "Node.js:     $(node --version 2>/dev/null || echo '未安装')"
   echo "npm:         $(npm --version 2>/dev/null || echo '未安装')"
+  if [ -n "$mem_mb" ]; then
+    echo "内存限制:    ${mem_mb} MB (--max-old-space-size=${mem_mb})"
+  else
+    echo "内存限制:    默认（Node.js 自动）"
+  fi
   if is_installed; then
     echo "SillyTavern: 已安装"
     echo "安装目录:    $ST_DIR"
@@ -569,6 +621,107 @@ cmd_status() {
     echo "SillyTavern: 未安装"
   fi
   press_enter
+}
+
+# ---------- 内存限制设置 ----------
+set_mem_limit() {
+  local mb="$1" total_mb=0 mem_info
+  if ! [[ "$mb" =~ ^[0-9]+$ ]]; then
+    error "无效的内存数值：$mb（请输入正整数，单位 MB，例如 4096）"
+    return 1
+  fi
+  if [ "$mb" -lt 256 ]; then
+    error "内存限制过小（${mb} MB），至少需要 256 MB，否则 SillyTavern 无法正常启动。"
+    return 1
+  fi
+  if mem_info=$(get_device_mem_mb); then
+    read -r total_mb _ <<< "$mem_info"
+    if [ "$total_mb" -gt 0 ] && [ "$mb" -ge "$total_mb" ]; then
+      warn "设置值（${mb} MB）已达到或超过设备总内存（${total_mb} MB），过高可能触发安卓系统杀后台。"
+      if ! confirm "仍要强制设置为 ${mb} MB 吗？"; then
+        warn "已取消修改。"
+        return 1
+      fi
+    fi
+  fi
+  printf '%s\n' "$mb" > "$MEM_LIMIT_FILE"
+  info "已将 SillyTavern 内存上限设置为 ${mb} MB（下次启动生效）。"
+  return 0
+}
+
+clear_mem_limit() {
+  rm -f "$MEM_LIMIT_FILE"
+  info "已恢复默认内存设置（由 Node.js 自动分配，下次启动生效）。"
+}
+
+cmd_memory() {
+  local arg="${1:-}"
+  case "$arg" in
+    "") ;; # 进入交互子菜单
+    default|off|reset|0)
+      clear_mem_limit
+      return 0
+      ;;
+    status)
+      local cur
+      cur=$(get_mem_limit)
+      if [ -n "$cur" ]; then
+        echo "${cur} MB (--max-old-space-size=${cur})"
+      else
+        echo "默认（由 Node.js 自动分配）"
+      fi
+      return 0
+      ;;
+    *)
+      set_mem_limit "$arg"
+      return $?
+      ;;
+  esac
+
+  local cur mem_info total_mb avail_mb choice custom
+  while true; do
+    cur=$(get_mem_limit)
+    echo
+    echo "===== SillyTavern 内存限制设置 ====="
+    if mem_info=$(get_device_mem_mb); then
+      read -r total_mb avail_mb <<< "$mem_info"
+      echo "设备内存: 总计 ${total_mb} MB（当前可用 ${avail_mb} MB）"
+    fi
+    if [ -n "$cur" ]; then
+      echo "当前限制: ${cur} MB (--max-old-space-size=${cur})"
+    else
+      echo "当前限制: 默认（由 Node.js 自动分配）"
+    fi
+    echo
+    echo "  1) 1024 MB  (1 GB - 小内存设备)"
+    echo "  2) 2048 MB  (2 GB - 常规推荐)"
+    echo "  3) 3072 MB  (3 GB)"
+    echo "  4) 4096 MB  (4 GB - 大角色卡/多插件推荐)"
+    echo "  5) 6144 MB  (6 GB - 大内存设备)"
+    echo "  6) 8192 MB  (8 GB - 旗舰大内存设备)"
+    echo "  7) 自定义大小（输入 MB 数值）"
+    echo "  8) 恢复默认（由 Node.js 自动分配）"
+    echo "  0) 返回"
+    echo "--------------------------------------"
+    read -r -p "请选择 [0-8]: " choice
+    case "$choice" in
+      1) set_mem_limit 1024 ;;
+      2) set_mem_limit 2048 ;;
+      3) set_mem_limit 3072 ;;
+      4) set_mem_limit 4096 ;;
+      5) set_mem_limit 6144 ;;
+      6) set_mem_limit 8192 ;;
+      7)
+        read -r -p "请输入内存上限（单位 MB，如 4096，回车取消）: " custom
+        if [ -n "$custom" ]; then
+          set_mem_limit "$custom"
+        fi
+        ;;
+      8) clear_mem_limit ;;
+      0) return ;;
+      *) warn "无效选择，请重新输入。" ;;
+    esac
+  done
 }
 
 # ---------- Termux 自启动 ----------
@@ -699,11 +852,14 @@ cmd_autostart() {
 
 # ---------- 交互式菜单 ----------
 cmd_menu() {
-  local installed choice
+  local installed choice mem_mb mem_label
   while true; do
     clear
     installed=0
     is_installed && installed=1
+    mem_mb=$(get_mem_limit)
+    mem_label="${mem_mb:+${mem_mb}MB}"
+    mem_label="${mem_label:-默认}"
     echo
     echo -e "${GREEN}  ══════════════════════════════════════════${NC}"
     echo -e "     ${BOLD}🍺 SillyTavern${NC}管理面板"
@@ -716,19 +872,21 @@ cmd_menu() {
       echo -e "   ${CYAN}4)${NC} 查看状态信息"
       echo -e "   ${CYAN}5)${NC} 设置 Termux 自启动"
       echo -e "   ${CYAN}6)${NC} 切换酒馆版本"
+      echo -e "   ${CYAN}7)${NC} 设置内存限制"
     else
       echo -e "   ${CYAN}1)${NC} 一键安装 SillyTavern"
       echo -e "   ${CYAN}2)${NC} 查看状态信息"
       echo -e "   ${CYAN}3)${NC} 设置 Termux 自启动"
+      echo -e "   ${CYAN}4)${NC} 设置内存限制"
     fi
     echo -e "   ${CYAN}0)${NC} 退出"
     echo
     echo -e "${GREEN}  ──────────────────────────────────────────${NC}"
-    echo -e "   状态: ${BOLD}$([ "$installed" = "1" ] && echo -n 已安装 || echo -n 未安装)${NC} | 自启动: ${BOLD}$(autostart_is_on && echo -n 开启 || echo -n 关闭)${NC} | Node: $(node --version 2>/dev/null || echo 未安装)"
+    echo -e "   状态: ${BOLD}$([ "$installed" = "1" ] && echo -n 已安装 || echo -n 未安装)${NC} | 自启动: ${BOLD}$(autostart_is_on && echo -n 开启 || echo -n 关闭)${NC} | 内存: ${BOLD}${mem_label}${NC} | Node: $(node --version 2>/dev/null || echo 未安装)"
     echo -e "${GREEN}  ──────────────────────────────────────────${NC}"
     echo
     if [ "$installed" = "1" ]; then
-      read -r -p "  请选择 [0-6]: " choice
+      read -r -p "  请选择 [0-7]: " choice
       case "$choice" in
         1) cmd_start ;;
         2) cmd_update ;;
@@ -736,6 +894,7 @@ cmd_menu() {
         4) cmd_status ;;
         5) cmd_autostart ;;
         6) cmd_switch ;;
+        7) cmd_memory ;;
         0)
           echo "再见！"
           break
@@ -743,11 +902,12 @@ cmd_menu() {
         *) warn "无效选择，请重新输入。"; sleep 1 ;;
       esac
     else
-      read -r -p "  请选择 [0-3]: " choice
+      read -r -p "  请选择 [0-4]: " choice
       case "$choice" in
         1) FROM_MENU=1 cmd_install ;;
         2) cmd_status ;;
         3) cmd_autostart ;;
+        4) cmd_memory ;;
         0)
           echo "再见！"
           break
@@ -771,6 +931,7 @@ usage() {
   echo "  status      查看状态信息"
   echo "  autostart   设置 Termux 自启动（可用参数: on/direct/off/status）"
   echo "  switch      切换酒馆版本（可用参数: 版本号，如 switch 1.10.2）"
+  echo "  memory      设置 Node.js 内存上限（可用参数: MB数值/default/status，如 memory 4096）"
   echo "  help        显示本帮助"
 }
 
@@ -795,6 +956,7 @@ main() {
     status|info)    cmd_status ;;
     autostart)      cmd_autostart "${2:-}" ;;
     switch)         cmd_switch "${2:-}" ;;
+    memory|mem)     cmd_memory "${2:-}" ;;
     help|-h|--help) usage ;;
     *)
       warn "未知命令: $1"
