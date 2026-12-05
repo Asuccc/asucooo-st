@@ -633,12 +633,12 @@ cmd_status() {
   port=$(get_st_port)
   mem_mb=$(get_mem_limit)
   echo
-  echo -e "  ${C_BORDER}╭─${NC} ${BOLD}${C_ACCENT}系统状态信息${NC} ${C_BORDER}───────────────────────────────────${NC}"
+  echo -e "  ${C_BORDER}╭─${NC} ${BOLD}${C_ACCENT}系统状态信息${NC} ${C_BORDER}──────────────────────────────${NC}"
   echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}设备架构${NC}   ${C_TEXT}$(uname -m)${NC}"
   echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}Node.js${NC}    ${C_TEXT}$(node --version 2>/dev/null || echo '未安装')${NC}"
   echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}npm 版本${NC}   ${C_TEXT}$(npm --version 2>/dev/null || echo '未安装')${NC}"
   if [ -n "$mem_mb" ]; then
-    echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}内存限制${NC}   ${C_ACCENT}${mem_mb} MB${NC} ${C_MUTED}(--max-old-space-size=${mem_mb})${NC}"
+    echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}内存限制${NC}   ${C_WARN}${mem_mb} MB${NC} ${C_MUTED}(--max-old-space-size=${mem_mb})${NC}"
   else
     echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}内存限制${NC}   ${C_MUTED}默认（Node.js 自动分配）${NC}"
   fi
@@ -650,7 +650,7 @@ cmd_status() {
   else
     echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}安装状态${NC}   ${C_MUTED}○ 未安装${NC}"
   fi
-  echo -e "  ${C_BORDER}╰──────────────────────────────────────────────────${NC}"
+  echo -e "  ${C_BORDER}╰─────────────────────────────────────────────${NC}"
   press_enter
 }
 
@@ -713,17 +713,17 @@ cmd_memory() {
   while true; do
     cur=$(get_mem_limit)
     echo
-    echo -e "  ${C_BORDER}╭─${NC} ${BOLD}${C_ACCENT}内存限制设置${NC} ${C_BORDER}───────────────────────────────────${NC}"
+    echo -e "  ${C_BORDER}╭─${NC} ${BOLD}${C_ACCENT}内存限制设置${NC} ${C_BORDER}──────────────────────────────${NC}"
     if mem_info=$(get_device_mem_mb); then
       read -r total_mb avail_mb <<< "$mem_info"
       echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}设备内存${NC}   ${C_TEXT}${total_mb} MB${NC} ${C_MUTED}（当前可用 ${avail_mb} MB）${NC}"
     fi
     if [ -n "$cur" ]; then
-      echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}当前上限${NC}   ${C_ACCENT}${BOLD}${cur} MB${NC} ${C_MUTED}(--max-old-space-size=${cur})${NC}"
+      echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}当前上限${NC}   ${C_WARN}${BOLD}${cur} MB${NC} ${C_MUTED}(--max-old-space-size=${cur})${NC}"
     else
       echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}当前上限${NC}   ${C_MUTED}默认（由 Node.js 自动分配）${NC}"
     fi
-    echo -e "  ${C_BORDER}╰──────────────────────────────────────────────────${NC}"
+    echo -e "  ${C_BORDER}╰─────────────────────────────────────────────${NC}"
     echo
     echo -e "    ${C_KEY}1${NC}  ${C_TEXT}1024 MB${NC}   ${C_MUTED}1 GB · 小内存设备${NC}"
     echo -e "    ${C_KEY}2${NC}  ${C_TEXT}2048 MB${NC}   ${C_MUTED}2 GB · 常规推荐${NC}"
@@ -735,7 +735,7 @@ cmd_memory() {
     echo -e "    ${C_KEY}8${NC}  ${C_TEXT}恢复默认${NC}   ${C_MUTED}由 Node.js 自动分配${NC}"
     echo
     echo -e "    ${C_MUTED}0  返回首页${NC}"
-    echo -e "  ${C_BORDER}──────────────────────────────────────────────────${NC}"
+    echo -e "  ${C_BORDER}──────────────────────────────────────────────${NC}"
     read -r -p "  ▸ 请选择 [0-8]: " choice
     case "$choice" in
       1) set_mem_limit 1024 ;;
@@ -848,24 +848,24 @@ cmd_autostart() {
 
   while true; do
     echo
-    echo -e "  ${C_BORDER}╭─${NC} ${BOLD}${C_ACCENT}Termux 自启动设置${NC} ${C_BORDER}──────────────────────────────${NC}"
+    echo -e "  ${C_BORDER}╭─${NC} ${BOLD}${C_ACCENT}Termux 自启动设置${NC} ${C_BORDER}─────────────────────────${NC}"
     if autostart_is_on; then
       if grep -q 'st.sh" start' "$HOME/.bashrc"; then
-        echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}当前状态${NC}   ${C_OK}● 已开启${NC} ${C_MUTED}（打开 Termux 直接启动 SillyTavern）${NC}"
+        echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}当前状态${NC}   ${C_OK}● 已开启${NC} ${C_MUTED}（直接启动模式）${NC}"
       else
-        echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}当前状态${NC}   ${C_OK}● 已开启${NC} ${C_MUTED}（打开 Termux 自动显示管理面板）${NC}"
+        echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}当前状态${NC}   ${C_OK}● 已开启${NC} ${C_MUTED}（管理面板模式）${NC}"
       fi
     else
       echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}当前状态${NC}   ${C_MUTED}○ 未开启${NC}"
     fi
-    echo -e "  ${C_BORDER}╰──────────────────────────────────────────────────${NC}"
+    echo -e "  ${C_BORDER}╰─────────────────────────────────────────────${NC}"
     echo
-    echo -e "    ${C_KEY}1${NC}  ${C_TEXT}管理面板模式${NC}  ${C_MUTED}打开 Termux 自动显示管理面板${NC}"
-    echo -e "    ${C_KEY}2${NC}  ${C_TEXT}直接启动模式${NC}  ${C_MUTED}打开 Termux 直接启动 SillyTavern${NC}"
-    echo -e "    ${C_DANGER}3${NC}  ${C_TEXT}关闭自启动${NC}    ${C_MUTED}取消打开 Termux 自动执行${NC}"
+    echo -e "    ${C_KEY}1${NC}  ${C_TEXT}管理面板模式${NC}  ${C_MUTED}打开 Termux 显示面板${NC}"
+    echo -e "    ${C_KEY}2${NC}  ${C_TEXT}直接启动模式${NC}  ${C_MUTED}打开 Termux 直接启动${NC}"
+    echo -e "    ${C_DANGER}3${NC}  ${C_TEXT}关闭自启动${NC}    ${C_MUTED}取消自动执行${NC}"
     echo
     echo -e "    ${C_MUTED}0  返回首页${NC}"
-    echo -e "  ${C_BORDER}──────────────────────────────────────────────────${NC}"
+    echo -e "  ${C_BORDER}──────────────────────────────────────────────${NC}"
     read -r -p "  ▸ 请选择 [0-3]: " choice
     case "$choice" in
       1)
@@ -889,17 +889,7 @@ cmd_autostart() {
 # ---------- 交互式菜单 ----------
 cmd_menu() {
   local installed choice mem_mb mem_text port ver_label node_ver
-  local status_badge autostart_badge
-  # 晶蓝皇冠 V 徽标（TrueColor 半块字符渲染，18 列 × 8 行，透明底无黑框）
-  local logo_0='        \033[38;2;32;51;66m▄\033[38;2;57;88;111m▄\033[0m        '
-  local logo_1='      \033[38;2;28;40;59;48;2;6;18;42m▀\033[49;38;2;91;106;140m▄\033[38;2;22;32;47;48;2;98;123;171m▀\033[38;2;62;87;121;48;2;102;141;207m▀\033[49;38;2;107;115;144m▄\033[38;2;31;42;65;48;2;55;73;111m▀\033[0m      '
-  local logo_2='   \033[38;2;69;89;131;48;2;10;29;57m▀\033[38;2;116;148;189;48;2;43;104;174m▀\033[38;2;141;167;190;48;2;156;207;255m▀\033[38;2;114;134;162;48;2;163;198;255m▀\033[38;2;73;79;103;48;2;50;64;90m▀\033[49;38;2;87;107;141m▀\033[38;2;55;69;104m▀\033[38;2;98;104;131m▀\033[38;2;46;74;109;48;2;34;68;126m▀\033[38;2;41;110;178;48;2;78;148;236m▀\033[38;2;135;153;185;48;2;142;172;231m▀\033[38;2;103;119;152;48;2;48;67;107m▀\033[38;2;44;56;80;48;2;45;61;92m▀\033[49;38;2;96;141;177m▄\033[38;2;58;97;109m▄\033[0m'
-  local logo_3='    \033[38;2;0;18;48m▀\033[38;2;83;155;219;48;2;2;35;96m▀\033[38;2;161;196;249;48;2;127;149;194m▀\033[38;2;105;147;210;48;2;157;203;255m▀\033[38;2;25;30;40;48;2;67;99;150m▀\033[0m \033[38;2;30;37;55;48;2;120;146;172m▀\033[38;2;63;110;190;48;2;144;194;253m▀\033[38;2;96;145;222;48;2;77;137;208m▀\033[38;2;72;103;162;48;2;28;39;58m▀\033[0m \033[38;2;110;137;164m▄\033[38;2;84;129;178;48;2;72;89;116m▀\033[49;38;2;38;75;105m▀\033[0m'
-  local logo_4='  \033[38;2;40;42;45m▄\033[38;2;17;24;38;48;2;65;85;128m▀\033[38;2;40;57;90;48;2;18;27;43m▀\033[49;38;2;8;12;30m▀\033[38;2;30;63;127;48;2;8;27;64m▀\033[38;2;115;157;235;48;2;70;103;166m▀\033[38;2;81;124;204;48;2;146;181;241m▀\033[38;2;53;71;113;48;2;40;83;182m▀\033[38;2;160;222;245;48;2;70;135;234m▀\033[38;2;116;154;198;48;2;63;109;174m▀\033[38;2;27;40;82;48;2;50;87;107m▀\033[38;2;36;45;54;48;2;49;78;107m▀\033[49;38;2;94;122;153m▀\033[38;2;94;132;164m▀\033[0m  '
-  local logo_5='  \033[38;2;66;106;156;48;2;65;106;157m▀\033[38;2;58;81;108;48;2;45;112;198m▀\033[49;38;2;45;82;138m▄\033[38;2;76;104;147m▄\033[38;2;104;114;139m▄\033[38;2;61;81;122;48;2;75;98;137m▀\033[38;2;173;203;232;48;2;86;128;184m▀\033[38;2;126;172;231;48;2;99;156;231m▀\033[38;2;85;153;225;48;2;22;60;130m▀\033[49;38;2;56;102;127m▀\033[38;2;23;40;46m▀\033[0m     '
-  local logo_6='   \033[38;2;26;46;77m▀\033[38;2;51;70;96m▀\033[38;2;40;53;75m▀\033[0m  \033[38;2;66;113;163;48;2;54;80;103m▀\033[38;2;111;155;219;48;2;73;110;151m▀\033[49;38;2;28;33;47m▀\033[0m       '
-  local logo_7='                  '
-
+  local status_badge autostart_badge addr_padded
   while true; do
     clear
     installed=0
@@ -915,53 +905,53 @@ cmd_menu() {
     fi
 
     if [ "$installed" = "1" ]; then
-      status_badge="${C_OK}● 已安装${NC}"
+      status_badge="${C_OK}● 已安装${NC}       "
     else
-      status_badge="${C_MUTED}○ 未安装${NC}"
+      status_badge="${C_MUTED}○ 未安装${NC}       "
     fi
 
     if autostart_is_on; then
       if grep -q 'st.sh" start' "$HOME/.bashrc"; then
-        autostart_badge="${C_OK}● 直接启动${NC}"
+        autostart_badge="${C_OK}● 直接启动${NC}     "
       else
-        autostart_badge="${C_OK}● 菜单模式${NC}"
+        autostart_badge="${C_OK}● 菜单模式${NC}     "
       fi
     else
-      autostart_badge="${C_MUTED}○ 已关闭${NC}"
+      autostart_badge="${C_MUTED}○ 已关闭${NC}       "
     fi
 
+    printf -v addr_padded "%-15s" "127.0.0.1:${port}"
+
     echo
-    echo -e "  ${logo_0}   ${C_BORDER}╭─${NC} ${BOLD}${C_ACCENT}SillyTavern${NC} ${C_TEXT}控制面板${NC} ${C_BORDER}────────────${NC}"
-    echo -e "  ${logo_1}   ${C_BORDER}│${NC}  ${C_LABEL}状态${NC}  ${status_badge}"
-    echo -e "  ${logo_2}   ${C_BORDER}│${NC}  ${C_LABEL}版本${NC}  ${C_TEXT}${ver_label}${NC}"
-    echo -e "  ${logo_3}   ${C_BORDER}│${NC}  ${C_LABEL}自启${NC}  ${autostart_badge}"
-    echo -e "  ${logo_4}   ${C_BORDER}│${NC}  ${C_LABEL}内存${NC}  ${mem_text}"
-    echo -e "  ${logo_5}   ${C_BORDER}│${NC}  ${C_LABEL}地址${NC}  ${C_KEY}127.0.0.1:${port}${NC}"
-    echo -e "  ${logo_6}   ${C_BORDER}│${NC}  ${C_LABEL}Node${NC}  ${C_TEXT}${node_ver}${NC}"
-    echo -e "  ${logo_7}   ${C_BORDER}╰───────────────────────────────────${NC}"
+    echo -e "  ${C_BORDER}╭─${NC} ${BOLD}${C_ACCENT}SillyTavern${NC} ${C_TEXT}控制面板${NC} ${C_BORDER}──────────────────────${NC}"
+    echo -e "  ${C_BORDER}│${NC}"
+    echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}状态${NC}  ${status_badge}${C_LABEL}版本${NC}  ${C_TEXT}${ver_label}${NC}"
+    echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}自启${NC}  ${autostart_badge}${C_LABEL}内存${NC}  ${mem_text}"
+    echo -e "  ${C_BORDER}│${NC}  ${C_LABEL}地址${NC}  ${C_KEY}${addr_padded}${NC}${C_LABEL}Node${NC}  ${C_TEXT}${node_ver}${NC}"
+    echo -e "  ${C_BORDER}╰─────────────────────────────────────────────${NC}"
     echo
     if [ "$installed" = "1" ]; then
       echo -e "  ${C_MUTED}服务管理${NC}"
       echo -e "    ${C_OK}${BOLD}1${NC}  ${BOLD}${C_TEXT}启动 SillyTavern${NC}   ${C_MUTED}启动本地服务${NC}"
-      echo -e "    ${C_KEY}2${NC}  ${C_TEXT}更新 SillyTavern${NC}   ${C_MUTED}拉取最新版与管理脚本${NC}"
+      echo -e "    ${C_KEY}2${NC}  ${C_TEXT}更新 SillyTavern${NC}   ${C_MUTED}拉取最新版与脚本${NC}"
       echo -e "    ${C_DANGER}3${NC}  ${C_DANGER}卸载 SillyTavern${NC}   ${C_MUTED}删除程序与本地数据${NC}"
       echo -e "    ${C_KEY}4${NC}  ${C_TEXT}查看状态信息${NC}       ${C_MUTED}系统环境与版本详情${NC}"
       echo
       echo -e "  ${C_MUTED}进阶配置${NC}"
-      echo -e "    ${C_KEY}5${NC}  ${C_TEXT}Termux 自启动${NC}      ${C_MUTED}菜单模式 / 直接启动 / 关闭${NC}"
+      echo -e "    ${C_KEY}5${NC}  ${C_TEXT}Termux 自启动${NC}      ${C_MUTED}菜单 / 直接启动 / 关闭${NC}"
       echo -e "    ${C_KEY}6${NC}  ${C_TEXT}切换酒馆版本${NC}       ${C_MUTED}切换历史版本或回退${NC}"
       echo -e "    ${C_KEY}7${NC}  ${C_TEXT}设置内存限制${NC}       ${C_MUTED}调整内存上限防闪退${NC}"
     else
       echo -e "  ${C_MUTED}开始使用${NC}"
-      echo -e "    ${C_OK}${BOLD}1${NC}  ${BOLD}${C_TEXT}一键安装 SillyTavern${NC}  ${C_MUTED}自动装依赖并配置环境${NC}"
+      echo -e "    ${C_OK}${BOLD}1${NC}  ${BOLD}${C_TEXT}一键安装 SillyTavern${NC}  ${C_MUTED}自动装依赖并配置${NC}"
       echo -e "    ${C_KEY}2${NC}  ${C_TEXT}查看状态信息${NC}          ${C_MUTED}检查当前系统环境${NC}"
       echo -e "    ${C_KEY}3${NC}  ${C_TEXT}Termux 自启动${NC}         ${C_MUTED}设置打开自动运行${NC}"
-      echo -e "    ${C_KEY}4${NC}  ${C_TEXT}设置内存限制${NC}          ${C_MUTED}预设 Node.js 内存上限${NC}"
+      echo -e "    ${C_KEY}4${NC}  ${C_TEXT}设置内存限制${NC}          ${C_MUTED}预设内存上限${NC}"
     fi
     echo
     echo -e "    ${C_MUTED}0  退出面板${NC}"
     echo
-    echo -e "  ${C_BORDER}─────────────────────────────────────────────────────────${NC}"
+    echo -e "  ${C_BORDER}──────────────────────────────────────────────${NC}"
     if [ "$installed" = "1" ]; then
       read -r -p "  ▸ 请选择操作 [0-7]: " choice
       case "$choice" in
