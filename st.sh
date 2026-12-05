@@ -201,8 +201,10 @@ resolve_gh_mirror() {
     return 0
   fi
 
-  # 自动模式：优先测试直连 GitHub；若直连不通，则依次探测内置国内加速镜像
-  if curl -fsSI --max-time 4 "https://github.com" >/dev/null 2>&1; then
+  # 自动模式：用 raw.githubusercontent.com 实测 2 秒内下载来判断直连质量
+  # （国内直连 github.com 首页有时也能返回 200，但 git clone 只有几十 KiB/s，
+  #   而 raw.githubusercontent.com 不开代理几乎必失败/超时，能更准确识别免代理国内环境）
+  if curl -fsSL --max-time 2 "${BASE_URL}/st.sh" -o /dev/null 2>/dev/null; then
     RESOLVED_GH_MIRROR=""
     RESOLVED_GH_MIRROR_DONE=1
     return 0
@@ -376,8 +378,32 @@ cmd_install() {
   if is_installed; then
     warn "检测到 $ST_DIR 已存在，跳过克隆。"
   else
-    info "克隆 SillyTavern 官方仓库（官方默认稳定分支，浅克隆以节省空间）..."
-    git_gh clone --depth 1 "$ST_REPO" "$ST_DIR" || { error "克隆失败，请检查网络或尝试在菜单中切换加速镜像。"; exit 1; }
+    local clone_ok=0 m
+    if [ -n "$RESOLVED_GH_MIRROR" ]; then
+      info "克隆 SillyTavern 官方仓库（加速通道: ${RESOLVED_GH_MIRROR}）..."
+    else
+      info "克隆 SillyTavern 官方仓库（直连 GitHub，浅克隆以节省空间）..."
+    fi
+    if git_gh clone --depth 1 --single-branch "$ST_REPO" "$ST_DIR"; then
+      clone_ok=1
+    elif [ "$(get_gh_mirror_conf)" != "direct" ]; then
+      # 自动模式或指定镜像失败时，依次尝试其他内置加速镜像兜底
+      for m in "${GH_MIRRORS[@]}"; do
+        [ "$m" = "$RESOLVED_GH_MIRROR" ] && continue
+        warn "克隆失败，自动切换备用加速镜像重试: ${m}"
+        rm -rf "$ST_DIR"
+        if git -c "url.${m}https://github.com/.insteadOf=https://github.com/" clone --depth 1 --single-branch "$ST_REPO" "$ST_DIR"; then
+          RESOLVED_GH_MIRROR="$m"
+          RESOLVED_GH_MIRROR_DONE=1
+          clone_ok=1
+          break
+        fi
+      done
+    fi
+    if [ "$clone_ok" != "1" ]; then
+      error "克隆失败，请检查网络或在首页「网络加速设置」切换镜像后重试。"
+      exit 1
+    fi
   fi
 
   info "安装依赖 (npm install)，视网络情况可能需要几分钟..."
@@ -481,7 +507,12 @@ cmd_update() {
     warn "检测到固定版本模式，自动切回 ${defbr} 分支后再更新..."
     st_checkout "$defbr" || { press_enter; return 1; }
   fi
-  info "拉取最新代码..."
+  resolve_gh_mirror
+  if [ -n "$RESOLVED_GH_MIRROR" ]; then
+    info "拉取最新代码（加速通道: ${RESOLVED_GH_MIRROR}）..."
+  else
+    info "拉取最新代码（直连 GitHub）..."
+  fi
   (cd "$ST_DIR" && git_gh pull --ff-only) || { error "更新失败，请检查网络、本地文件改动或尝试在首页「网络加速设置」切换镜像。"; press_enter; return 1; }
   info "更新依赖 (npm install)..."
   (cd "$ST_DIR" && npm install --no-audit --no-fund --omit=dev) || { error "npm install 失败。"; press_enter; return 1; }
