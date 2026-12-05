@@ -28,7 +28,7 @@
 ## 🚀 一键安装
 !!!都推荐开代理，不然特别慢
 
-**方法一（推荐 · 国内免代理首选）：gh-proxy 国内加速网关，无需安装 git**
+**方法一 gh-proxy 国内加速网关**
 
 ```bash
 curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/Asuccc/asucooo-st/v1.8/st.sh -o ~/st.sh && bash ~/st.sh
@@ -48,12 +48,6 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/Asuccc/asucooo
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Asuccc/asucooo-st/main/st.sh -o ~/st.sh && bash ~/st.sh
-```
-
-**方法三：git 方式 —— 自动安装 git，始终获取最新版**
-
-```bash
-pkg install -y git && rm -rf ~/.st-tools-sync && git clone --depth 1 https://gh-proxy.com/https://github.com/Asuccc/asucooo-st.git ~/.st-tools-sync && cp ~/.st-tools-sync/st.sh ~/st.sh && bash ~/st.sh
 ```
 
 **脚本检测到尚未安装 SillyTavern 时，会自动进入一键安装**（更新软件源 → 装依赖 → 克隆酒馆 → 装依赖 → 开启自启动），全程无需手动选择；安装完成后自动打开管理面板。已安装过的情况下直接打开管理面板：
