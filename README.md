@@ -30,17 +30,17 @@
 **方法一（推荐 · 国内免代理首选）：gh-proxy 国内加速网关，无需安装 git**
 
 ```bash
-curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/Asuccc/asucooo-st/v1.7/st.sh -o ~/st.sh && bash ~/st.sh
+curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/Asuccc/asucooo-st/v1.8/st.sh -o ~/st.sh && bash ~/st.sh
 ```
 
-> 若出现连接慢或超时，可使用下面任一国内备用线路（同一个稳定版 `v1.7` 脚本）：
+> 若出现连接慢或超时，可使用下面任一国内备用线路（同一个稳定版 `v1.8` 脚本）：
 >
 > ```bash
 > # 备用 1：ghfast 加速网关
-> curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/Asuccc/asucooo-st/v1.7/st.sh -o ~/st.sh && bash ~/st.sh
+> curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/Asuccc/asucooo-st/v1.8/st.sh -o ~/st.sh && bash ~/st.sh
 >
 > # 备用 2：jsDelivr (gcore 节点，避免 cdn.jsdelivr.net 国内重置)
-> curl -fsSL https://gcore.jsdelivr.net/gh/Asuccc/asucooo-st@v1.7/st.sh -o ~/st.sh && bash ~/st.sh
+> curl -fsSL https://gcore.jsdelivr.net/gh/Asuccc/asucooo-st@v1.8/st.sh -o ~/st.sh && bash ~/st.sh
 > ```
 
 **方法二：GitHub 官方 raw —— 海外网络或已开代理直连更快**

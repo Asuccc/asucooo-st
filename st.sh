@@ -201,22 +201,25 @@ resolve_gh_mirror() {
     return 0
   fi
 
-  # 自动模式：用 raw.githubusercontent.com 实测 2 秒内下载来判断直连质量
-  # （国内直连 github.com 首页有时也能返回 200，但 git clone 只有几十 KiB/s，
-  #   而 raw.githubusercontent.com 不开代理几乎必失败/超时，能更准确识别免代理国内环境）
+  # 自动模式：先测 raw.githubusercontent.com（2秒内下完则直连很快，直接用直连）
   if curl -fsSL --max-time 2 "${BASE_URL}/st.sh" -o /dev/null 2>/dev/null; then
     RESOLVED_GH_MIRROR=""
     RESOLVED_GH_MIRROR_DONE=1
     return 0
   fi
+
+  # 直连不通/过慢：对内置加速镜像逐一实测下载速度，选择最快节点（避免锁死在慢节点上）
+  local best_mirror="" best_speed=0 spd spd_int
   for m in "${GH_MIRRORS[@]}"; do
-    if curl -fsSL --max-time 5 "${m}${BASE_URL}/st.sh" -o /dev/null 2>/dev/null; then
-      RESOLVED_GH_MIRROR="$m"
-      RESOLVED_GH_MIRROR_DONE=1
-      return 0
+    spd=$(curl -fsSL --max-time 4 -o /dev/null -w '%{speed_download}' "${m}${BASE_URL}/st.sh" 2>/dev/null || echo "0")
+    spd_int="${spd%%.*}"
+    [[ "$spd_int" =~ ^[0-9]+$ ]] || spd_int=0
+    if [ "$spd_int" -gt "$best_speed" ]; then
+      best_speed="$spd_int"
+      best_mirror="$m"
     fi
   done
-  RESOLVED_GH_MIRROR=""
+  RESOLVED_GH_MIRROR="$best_mirror"
   RESOLVED_GH_MIRROR_DONE=1
   return 0
 }
@@ -327,47 +330,56 @@ cmd_install() {
   echo "=============================================="
   check_env
 
-  info "检测网络环境..."
+  info "检测网络环境（测速择优）..."
   resolve_gh_mirror
   if [ -n "$RESOLVED_GH_MIRROR" ]; then
-    info "检测到 GitHub 直连受限，已自动启用国内加速: ${RESOLVED_GH_MIRROR}"
-    setup_termux_mirror || true
+    info "已自动选择最快 GitHub 加速通道: ${RESOLVED_GH_MIRROR}"
   fi
 
-  info "更新软件源..."
-  if ! pkg update -y; then
-    warn "默认软件源更新失败，尝试切换国内 Termux 镜像源重试..."
-    if setup_termux_mirror && pkg update -y; then
-      :
+  # 若 git 与 Node.js (>=20) 均已就绪，跳过耗时的 pkg update/install
+  local node_ver node_major port need_deps=1
+  node_ver=$(node --version 2>/dev/null | sed 's/^v//')
+  node_major=${node_ver%%.*}
+  if command -v git >/dev/null 2>&1 && [ -n "$node_ver" ] && [ "${node_major:-0}" -ge 20 ]; then
+    need_deps=0
+    info "检测到 git 与 Node.js v${node_ver} 已就绪，跳过系统包安装 ✓"
+  fi
+
+  if [ "$need_deps" = "1" ]; then
+    info "更新软件源..."
+    if ! pkg update -y; then
+      warn "默认软件源更新失败，尝试切换国内 Termux 镜像源重试..."
+      if setup_termux_mirror && pkg update -y; then
+        :
+      else
+        error "pkg update 失败，请检查网络连接。"
+        exit 1
+      fi
+    fi
+
+    if confirm "是否升级全部系统包？(首次使用建议执行，耗时较长)"; then
+      pkg upgrade -y || { error "pkg upgrade 失败。"; exit 1; }
     else
-      error "pkg update 失败，请检查网络连接。"
+      warn "跳过系统包升级。"
+    fi
+
+    info "安装依赖 (nodejs-lts, git)..."
+    pkg install -y nodejs-lts git || { error "依赖安装失败。"; exit 1; }
+
+    # Node.js 版本检查（SillyTavern 需要 20 及以上）
+    node_ver=$(node --version 2>/dev/null | sed 's/^v//')
+    if [ -z "$node_ver" ]; then
+      error "Node.js 安装失败。"
       exit 1
     fi
+    node_major=${node_ver%%.*}
+    if [ "${node_major:-0}" -lt 20 ]; then
+      error "Node.js 版本过低 (v${node_ver})，SillyTavern 需要 Node.js 20 及以上。"
+      warn "请先执行 pkg upgrade -y 升级系统包后重试。"
+      exit 1
+    fi
+    info "Node.js 版本: v${node_ver} ✓"
   fi
-
-  if confirm "是否升级全部系统包？(首次使用建议执行，耗时较长)"; then
-    pkg upgrade -y || { error "pkg upgrade 失败。"; exit 1; }
-  else
-    warn "跳过系统包升级。"
-  fi
-
-  info "安装依赖 (nodejs-lts, git)..."
-  pkg install -y nodejs-lts git || { error "依赖安装失败。"; exit 1; }
-
-  # Node.js 版本检查（SillyTavern 需要 20 及以上）
-  local node_ver node_major port
-  node_ver=$(node --version 2>/dev/null | sed 's/^v//')
-  if [ -z "$node_ver" ]; then
-    error "Node.js 安装失败。"
-    exit 1
-  fi
-  node_major=${node_ver%%.*}
-  if [ "${node_major:-0}" -lt 20 ]; then
-    error "Node.js 版本过低 (v${node_ver})，SillyTavern 需要 Node.js 20 及以上。"
-    warn "请先执行 pkg upgrade -y 升级系统包后重试。"
-    exit 1
-  fi
-  info "Node.js 版本: v${node_ver} ✓"
 
   if [ -n "$RESOLVED_GH_MIRROR" ]; then
     npm config set registry https://registry.npmmirror.com && info "已自动切换 npm 国内镜像源 (npmmirror)。"
@@ -980,10 +992,11 @@ cmd_mirror() {
     echo -e "    ${C_KEY}5${NC}  ${C_TEXT}自定义加速地址${NC} ${C_MUTED}输入 https://... 前缀${NC}"
     echo -e "    ${C_KEY}6${NC}  ${C_TEXT}关闭加速${NC}       ${C_MUTED}强制直连（已开代理选此项）${NC}"
     echo -e "    ${C_KEY}7${NC}  ${C_TEXT}切换 npm 源${NC}    ${C_MUTED}在 npmmirror 与官方源间切换${NC}"
+    echo -e "    ${C_KEY}8${NC}  ${C_TEXT}实测镜像速度${NC}   ${C_MUTED}对比各节点当前实际速率${NC}"
     echo
     echo -e "    ${C_MUTED}0  返回首页${NC}"
     echo -e "  ${C_BORDER}──────────────────────────────────────────────${NC}"
-    read -r -p "  ▸ 请选择 [0-7]: " choice
+    read -r -p "  ▸ 请选择 [0-8]: " choice
     case "$choice" in
       1) set_gh_mirror auto ;;
       2) set_gh_mirror "https://gh-proxy.com/" ;;
@@ -1002,6 +1015,25 @@ cmd_mirror() {
         else
           npm config set registry https://registry.npmmirror.com && info "npm 源已切换为国内源 (npmmirror)。"
         fi
+        ;;
+      8)
+        local m spd spd_int spd_kb
+        info "正在实测各节点速度..."
+        for m in "" "${GH_MIRRORS[@]}"; do
+          if [ -z "$m" ]; then
+            spd=$(curl -fsSL --max-time 4 -o /dev/null -w '%{speed_download}' "${BASE_URL}/st.sh" 2>/dev/null || echo "0")
+            spd_int="${spd%%.*}"
+            [[ "$spd_int" =~ ^[0-9]+$ ]] || spd_int=0
+            spd_kb=$((spd_int / 1024))
+            echo "  直连 GitHub       : ${spd_kb} KB/s"
+          else
+            spd=$(curl -fsSL --max-time 4 -o /dev/null -w '%{speed_download}' "${m}${BASE_URL}/st.sh" 2>/dev/null || echo "0")
+            spd_int="${spd%%.*}"
+            [[ "$spd_int" =~ ^[0-9]+$ ]] || spd_int=0
+            spd_kb=$((spd_int / 1024))
+            printf "  %-18s: %d KB/s\n" "${m#https://}" "$spd_kb"
+          fi
+        done
         ;;
       0) return ;;
       *) warn "无效选择，请重新输入。" ;;
